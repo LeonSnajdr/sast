@@ -1,4 +1,7 @@
+use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
+use std::io::{Read, Write};
 use std::sync::OnceLock;
+use std::time::Instant;
 
 const CURSOR_POSITION_QUERY: &str = "\x1b[6n";
 const CURSOR_POSITION_REPLY: &str = "\x1b[1;1R";
@@ -35,6 +38,56 @@ pub fn is_shipped_conpty_available() -> bool {
 			false
 		}
 	})
+}
+
+/*	NOTE: The first start of a freshly installed OpenConsole.exe can take up to 30 seconds on Windows, presumably
+	because it is scanned first. The console host is started once in the background when the app starts, so the
+	wait is over before the first terminal is opened.
+*/
+pub fn warm_up() {
+	if !is_shipped_conpty_available() {
+		return;
+	}
+
+	let start = Instant::now();
+
+	match start_console_host() {
+		Ok(()) => log::info!("ConPTY: warmed up in {} ms", start.elapsed().as_millis()),
+		Err(error) => log::warn!("ConPTY: warming up failed: {}", error),
+	}
+}
+
+fn start_console_host() -> Result<(), String> {
+	let pair = NativePtySystem::default().openpty(PtySize::default()).map_err(|error| error.to_string())?;
+
+	let mut cmd = CommandBuilder::new("cmd.exe");
+	cmd.args(["/c", "exit"]);
+
+	let mut child = pair.slave.spawn_command(cmd).map_err(|error| error.to_string())?;
+	drop(pair.slave);
+
+	let mut reader = pair.master.try_clone_reader().map_err(|error| error.to_string())?;
+	let mut writer = pair.master.take_writer().map_err(|error| error.to_string())?;
+
+	// The command does not start before the startup queries are answered, the reader ends once the pty is dropped
+	std::thread::spawn(move || {
+		let mut queries = ConptyStartupQueries::new();
+		let mut buffer = [0u8; 1024];
+
+		while let Ok(len @ 1..) = reader.read(&mut buffer) {
+			let mut output = String::from_utf8_lossy(&buffer[..len]).to_string();
+
+			if let Some(reply) = queries.answer(&mut output) {
+				if writer.write_all(reply.as_bytes()).is_err() {
+					break;
+				}
+			}
+		}
+	});
+
+	child.wait().map_err(|error| error.to_string())?;
+
+	Ok(())
 }
 
 /*	NOTE: ConPTY asks the terminal for the cursor position and the device attributes while it starts.

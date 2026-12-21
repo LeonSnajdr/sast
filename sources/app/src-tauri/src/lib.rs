@@ -134,6 +134,10 @@ pub fn run() {
 			}
 
 			app.handle().plugin(db::init_sqlx())?;
+
+			#[cfg(target_os = "windows")]
+			std::thread::spawn(terminal::shell::shell_conpty::warm_up);
+
 			Ok(())
 		})
 		.run(tauri::generate_context!())
