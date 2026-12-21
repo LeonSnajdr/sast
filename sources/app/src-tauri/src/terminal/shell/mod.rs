@@ -2,206 +2,146 @@
 pub mod shell_conpty;
 pub mod shell_contracts;
 pub mod shell_enums;
-pub mod shell_events;
 
 use crate::terminal::shell::shell_contracts::{ShellSizeContract, ShellSpawnContract};
-use crate::terminal::shell::shell_enums::ShellKillReason;
-use crate::terminal::shell::shell_events::{ShellInputEvent, ShellOutputEvent, ShellOutputEventData};
-use portable_pty::{CommandBuilder, NativePtySystem, PtySize, PtySystem};
-use std::sync::Arc;
-use tokio::sync::mpsc::{channel, Sender};
-use tokio::sync::{oneshot, Mutex};
-use tokio::time::{sleep, Duration};
-use uuid::Uuid;
+use portable_pty::{ChildKiller, CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem};
+use std::io::{Read, Write};
+use std::sync::mpsc;
 
-pub struct Shell {
-	id: Uuid,
-	terminal_sender: Arc<Sender<ShellOutputEvent>>,
-	guard: Arc<Mutex<()>>,
-	shell_sender: Arc<Mutex<Option<Sender<ShellInputEvent>>>>,
-	kill_reason: Arc<Mutex<Option<ShellKillReason>>>,
+const READ_BUFFER_LEN: usize = 64 * 1024;
+
+#[derive(Debug, Clone)]
+pub struct ShellExit {
+	pub success: bool,
+	pub code: u32,
+	pub message: String,
 }
 
-impl Shell {
-	pub async fn new(terminal_sender: Arc<Sender<ShellOutputEvent>>) -> Self {
-		Self {
-			id: Uuid::new_v4(),
-			terminal_sender,
-			guard: Arc::new(Mutex::new(())),
-			shell_sender: Arc::new(Mutex::new(None)),
-			kill_reason: Arc::new(Mutex::new(None)),
-		}
-	}
+/// A shell running in a pseudo terminal. Dropping it closes the pseudo terminal, which can block on Windows.
+pub struct ShellProcess {
+	master: Box<dyn MasterPty + Send>,
+	writer: mpsc::Sender<Vec<u8>>,
+	killer: Box<dyn ChildKiller + Send + Sync>,
+	columns_resizable: bool,
+}
 
-	pub async fn run(&self, spawn_contract: ShellSpawnContract, size: ShellSizeContract) {
-		let pty_system = NativePtySystem::default();
+impl ShellProcess {
+	/// Blocks until the shell is started, which can take a moment on Windows.
+	/// `on_output` and `on_exit` are called from background threads, the output can still arrive after the exit.
+	pub fn spawn(
+		spawn_contract: &ShellSpawnContract,
+		size: &ShellSizeContract,
+		mut on_output: impl FnMut(String) + Send + 'static,
+		on_exit: impl FnOnce(ShellExit) + Send + 'static,
+	) -> Result<Self, String> {
+		let pair = NativePtySystem::default()
+			.openpty(Self::pty_size(size))
+			.map_err(|error| format!("Failed to open a pseudo terminal: {error:#}"))?;
 
-		let pty_size = PtySize {
-			rows: size.rows,
-			cols: size.cols,
-			..PtySize::default()
-		};
-
-		let pair = pty_system.openpty(pty_size).unwrap();
-
-		let cmd = Self::build_command(&spawn_contract);
-
-		let mut child = pair.slave.spawn_command(cmd).unwrap();
-		let mut killer = child.clone_killer();
+		let mut child = pair
+			.slave
+			.spawn_command(Self::build_command(spawn_contract))
+			.map_err(|error| format!("Failed to start the shell: {error:#}"))?;
+		let killer = child.clone_killer();
 
 		drop(pair.slave);
 
-		let reader = Arc::new(std::sync::Mutex::new(pair.master.try_clone_reader().unwrap()));
-		let mut incomplete_output = Vec::new();
-		let mut writer = pair.master.take_writer().unwrap();
+		let mut reader = pair.master.try_clone_reader().map_err(|error| format!("Failed to read the shell: {error:#}"))?;
+		let mut writer = pair.master.take_writer().map_err(|error| format!("Failed to write to the shell: {error:#}"))?;
 
-		let (shell_sender, mut shell_receiver) = channel::<ShellInputEvent>(32);
+		let (writer_sender, writer_receiver) = mpsc::channel::<Vec<u8>>();
 
-		// Weak, the reader must not keep the channel open, it only ends once the writing thread dropped the pty
+		// Writing blocks while the shell does not read, so it gets its own thread
+		std::thread::spawn(move || {
+			for bytes in writer_receiver {
+				if let Err(error) = writer.write_all(&bytes).and_then(|_| writer.flush()) {
+					log::warn!("Shell writing failed: {error}");
+					break;
+				}
+			}
+		});
+
 		#[cfg(target_os = "windows")]
-		let reply_sender = shell_sender.downgrade();
-		#[cfg(target_os = "windows")]
-		let mut startup_queries = shell_conpty::ConptyStartupQueries::new();
+		let reply_sender = writer_sender.clone();
 
-		*self.shell_sender.lock().await = Some(shell_sender);
+		// Ends once the pseudo terminal is closed
+		std::thread::spawn(move || {
+			let mut buffer = vec![0u8; READ_BUFFER_LEN];
+			let mut incomplete_output = Vec::new();
+			#[cfg(target_os = "windows")]
+			let mut startup_queries = shell_conpty::ConptyStartupQueries::new();
 
-		let id_clone = self.id.clone();
-		let terminal_sender = Arc::clone(&self.terminal_sender);
-		tokio::spawn(async move {
-			Self::send_output_event(&terminal_sender, ShellOutputEventData::Spawned).await;
+			while let Ok(len @ 1..) = reader.read(&mut buffer) {
+				incomplete_output.extend_from_slice(&buffer[..len]);
 
-			loop {
-				let reader_clone = Arc::clone(&reader);
-				let result = tokio::task::spawn_blocking(move || {
-					let mut buffer = [0u8; 1024];
-					match reader_clone.lock().unwrap().read(&mut buffer) {
-						Ok(0) => None,
-						Ok(n) => Some(buffer[..n].to_vec()),
-						Err(_error) => None,
-					}
-				})
-				.await
-				.unwrap();
+				#[allow(unused_mut)]
+				let mut output = Self::take_complete_text(&mut incomplete_output);
 
-				match result {
-					Some(bytes) => {
-						incomplete_output.extend(bytes);
-						let output = Self::take_complete_text(&mut incomplete_output);
+				#[cfg(target_os = "windows")]
+				if let Some(reply) = startup_queries.answer(&mut output) {
+					let _ = reply_sender.send(reply.into_bytes());
+				}
 
-						#[cfg(target_os = "windows")]
-						let output = {
-							let mut output = output;
-
-							if let Some(reply) = startup_queries.answer(&mut output) {
-								if let Some(reply_sender) = reply_sender.upgrade() {
-									let _ = reply_sender.send(ShellInputEvent::Write(reply)).await;
-								}
-							}
-
-							output
-						};
-
-						if !output.is_empty() {
-							Self::send_output_event(&terminal_sender, ShellOutputEventData::Data(output)).await;
-						}
-					}
-					None => break,
+				if !output.is_empty() {
+					on_output(output);
 				}
 			}
-
-			log::info!("Shell {} read thread closed", id_clone);
 		});
 
-		let id_clone = self.id.clone();
-		let force_kill = spawn_contract.force_kill;
-		let columns_resizable = Self::columns_resizable();
-		tokio::spawn(async move {
-			while let Some(event) = shell_receiver.recv().await {
-				match event {
-					ShellInputEvent::Write(text) => {
-						if let Err(e) = writer.write_all(text.as_bytes()) {
-							log::error!("Shell {} failed writing to pty {:?}", id_clone, e);
-							break;
-						}
-					}
-					ShellInputEvent::Resize(resize_contract) => {
-						let cols = if columns_resizable {
-							resize_contract.cols
-						} else {
-							pair.master.get_size().unwrap().cols
-						};
+		std::thread::spawn(move || {
+			let exit = match child.wait() {
+				Ok(status) => ShellExit {
+					success: status.success(),
+					code: status.exit_code(),
+					message: status.to_string(),
+				},
+				Err(error) => ShellExit {
+					success: false,
+					code: 1,
+					message: format!("Failed to wait for the shell: {error}"),
+				},
+			};
 
-						pair.master
-							.resize(PtySize {
-								rows: resize_contract.rows,
-								cols,
-								..PtySize::default()
-							})
-							.unwrap();
-					}
-					ShellInputEvent::Kill => {
-						if force_kill {
-							// Send ctrl+c to child to terminate the currently running process
-							let ctrl_c: u8 = 3;
-							if let Err(e) = writer.write_all(&[ctrl_c]) {
-								log::error!("Shell {} force kill failed with error {:?}", id_clone, e);
-							}
-
-							sleep(Duration::from_millis(500)).await;
-						}
-
-						killer.kill().ok();
-						break;
-					}
-				}
-			}
-
-			log::info!("Shell {} writing thread closed", id_clone);
+			on_exit(exit);
 		});
 
-		let id_clone = self.id.clone();
-		let terminal_sender = Arc::clone(&self.terminal_sender);
-		let shell_sender = Arc::clone(&self.shell_sender);
-		let guard = Arc::clone(&self.guard);
-		let kill_reason = Arc::clone(&self.kill_reason);
-		tokio::task::spawn(async move {
-			let _guard = guard.lock().await;
-
-			let exit_status = tokio::task::spawn_blocking(move || child.wait()).await.unwrap().unwrap();
-
-			let mut shell_sender_lock = shell_sender.lock().await;
-			if shell_sender_lock.is_some() {
-				*shell_sender_lock = None;
-			}
-
-			let mut kill_reason_lock = kill_reason.lock().await;
-
-			if kill_reason_lock.is_none() {
-				if exit_status.success() {
-					*kill_reason_lock = Some(ShellKillReason::Success);
-				} else {
-					*kill_reason_lock = Some(ShellKillReason::Error {
-						code: exit_status.exit_code(),
-						message: exit_status.to_string(),
-					});
-				}
-			}
-
-			let reason = kill_reason_lock.take().unwrap();
-
-			Self::send_output_event(&terminal_sender, ShellOutputEventData::Killed(reason)).await;
-
-			log::info!("Shell {} waiting thread closed", id_clone);
-		});
-
-		// workaround, that the lock of the guard is acquired in the thread before continue
-		sleep(Duration::from_millis(100)).await;
+		Ok(Self {
+			master: pair.master,
+			writer: writer_sender,
+			killer,
+			columns_resizable: Self::columns_resizable(),
+		})
 	}
 
-	async fn send_output_event(sender: &Sender<ShellOutputEvent>, data: ShellOutputEventData) {
-		let (callback_sender, callback_receiver) = oneshot::channel();
-		let _ = sender.send((data, callback_sender)).await;
-		let _ = callback_receiver.await;
+	pub fn write(&self, bytes: Vec<u8>) {
+		let _ = self.writer.send(bytes);
+	}
+
+	pub fn resize(&self, size: &ShellSizeContract) {
+		let mut pty_size = Self::pty_size(size);
+
+		if !self.columns_resizable {
+			if let Ok(current_size) = self.master.get_size() {
+				pty_size.cols = current_size.cols;
+			}
+		}
+
+		if let Err(error) = self.master.resize(pty_size) {
+			log::warn!("Shell resizing failed: {error:#}");
+		}
+	}
+
+	/// Terminates the shell on Windows and sends SIGHUP on Unix, the exit is reported through `on_exit`
+	pub fn kill(&mut self) {
+		let _ = self.killer.kill();
+	}
+
+	fn pty_size(size: &ShellSizeContract) -> PtySize {
+		PtySize {
+			rows: size.rows,
+			cols: size.cols,
+			..PtySize::default()
+		}
 	}
 
 	fn build_command(spawn_contract: &ShellSpawnContract) -> CommandBuilder {
@@ -279,33 +219,23 @@ impl Shell {
 
 		text
 	}
+}
 
-	pub async fn write(&self, data: String) {
-		let _ = self.shell_sender.lock().await.as_mut().unwrap().send(ShellInputEvent::Write(data)).await;
-	}
+#[cfg(test)]
+mod tests {
+	use super::*;
 
-	pub async fn resize(&self, resize_contract: ShellSizeContract) {
-		let _ = self
-			.shell_sender
-			.lock()
-			.await
-			.as_mut()
-			.unwrap()
-			.send(ShellInputEvent::Resize(resize_contract))
-			.await;
-	}
+	#[test]
+	fn keeps_incomplete_characters_for_the_next_chunk() {
+		let mut bytes = "aä".as_bytes().to_vec();
+		let last = bytes.pop().unwrap();
 
-	pub async fn kill(&self, reason: ShellKillReason) {
-		*self.kill_reason.lock().await = Some(reason);
+		assert_eq!(ShellProcess::take_complete_text(&mut bytes), "a");
+		assert_eq!(bytes.len(), 1);
 
-		if let Some(shell_sender) = self.shell_sender.lock().await.as_mut() {
-			let _ = shell_sender.send(ShellInputEvent::Kill).await;
-		}
+		bytes.push(last);
 
-		self.wait().await;
-	}
-
-	pub async fn wait(&self) {
-		let _ = self.guard.lock().await;
+		assert_eq!(ShellProcess::take_complete_text(&mut bytes), "ä");
+		assert!(bytes.is_empty());
 	}
 }

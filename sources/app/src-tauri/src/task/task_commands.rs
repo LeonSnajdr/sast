@@ -1,4 +1,3 @@
-use tauri::AppHandle;
 use uuid::Uuid;
 
 use crate::prelude::*;
@@ -55,8 +54,8 @@ pub async fn task_delete_one(id: Uuid) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn task_start_one(app_handle: AppHandle, project_id: Uuid, task_id: Uuid) -> Result<()> {
-	task_service::start_one(app_handle, project_id, task_id).await?;
+pub async fn task_start_one(project_id: Uuid, task_id: Uuid) -> Result<()> {
+	task_service::start_one(project_id, task_id).await?;
 
 	Ok(())
 }

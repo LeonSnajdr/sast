@@ -25,12 +25,11 @@
 import "@xterm/xterm/css/xterm.css";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { SerializeAddon } from "@xterm/addon-serialize";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { SearchAddon } from "@xterm/addon-search";
+import { Channel } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { platform } from "@tauri-apps/plugin-os";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { SearchAddon } from "@xterm/addon-search";
 
 const route = useRoute("index-project-id-terminal-terminalId");
 
@@ -47,22 +46,57 @@ const fitAddon = new FitAddon();
 const webLinksAddon = new WebLinksAddon((_, uri) => {
     openUrl(uri);
 });
-const serializeAddon = new SerializeAddon();
 const searchAddon = new SearchAddon();
 
 const searchOpen = ref(false);
 const searchQuery = ref("");
 
-let cleanup = () => {};
-let isTerminalBeingClosed = false;
 let isHistoryBeingRestored = true;
 // Without the shipped ConPTY on Windows the backend keeps the column count, only the rows follow the window size
 let columnsResizable = true;
 
-onMounted(async () => {
-    const openContract = await loadOpenContract();
+// The page can be left while it is still mounting, everything set up after that is disposed right away
+let isUnmounted = false;
+const disposers: (() => void)[] = [];
+const onDispose = (dispose: () => void) => (isUnmounted ? dispose() : disposers.push(dispose));
 
-    if (!openContract) return;
+onMounted(async () => {
+    const terminalId = route.params.terminalId;
+
+    onDispose(
+        await events.terminalClosedEvent.listen((event) => {
+            if (event.payload !== terminalId) return;
+
+            navigateTo({ name: "index-project-id-terminal" });
+        })
+    );
+
+    // Output can arrive before the history, it waits until the history is written
+    let pendingOutput: string[] | undefined = [];
+    const output = new Channel<string>((data) => {
+        // The backend can still send output until the detach arrived
+        if (isUnmounted) return;
+
+        if (pendingOutput) {
+            pendingOutput.push(data);
+        } else {
+            terminal.write(data);
+        }
+    });
+
+    const openResult = await commands.terminalAttach(terminalId, output);
+
+    if (openResult.status === "error") {
+        notify.error(t("terminal.open.error"), { error: openResult.error });
+        return;
+    }
+
+    onDispose(() => commands.terminalDetach(terminalId, output.id));
+
+    if (isUnmounted) return;
+
+    const openContract = openResult.data;
+    columnsResizable = openContract.columnsResizable;
 
     // Vuetify 4 types theme colors as string | number | color object, the terminal colors in vuetify.config.ts are hex strings
     const terminalColors = theme.current.value.colors as Readonly<Record<string, string>>;
@@ -95,15 +129,16 @@ onMounted(async () => {
             yellow: terminalColors["terminal-yellow"],
             brightYellow: terminalColors["terminal-brightYellow"]
         },
-        cols: openContract.size.cols,
-        rows: openContract.size.rows,
+        cols: openContract.historySize.cols,
+        rows: openContract.historySize.rows,
         windowsPty: isWindows ? { backend: "conpty" } : undefined,
         scrollback: 30000
     });
 
+    onDispose(() => terminal.dispose());
+
     terminal.loadAddon(fitAddon);
     terminal.loadAddon(webLinksAddon);
-    terminal.loadAddon(serializeAddon);
     terminal.loadAddon(searchAddon);
 
     terminal.attachCustomKeyEventHandler((event: KeyboardEvent) => {
@@ -118,8 +153,6 @@ onMounted(async () => {
         return !isCopyAction && !isNewTabAction && !isCloseTabAction && !isFindAction;
     });
 
-    const historyRestored = new Promise<void>((resolve) => terminal.write(openContract.history, resolve));
-
     terminal.open(termElement.value!);
 
     terminal.onData((data) => {
@@ -129,64 +162,47 @@ onMounted(async () => {
         writeToTerminal(data);
     });
 
-    const unlistenResize = await getCurrentWindow().onResized(
-        lodDebounce(() => {
-            resizeTerminal();
-        }, 500)
-    );
+    // The history is replayed with the sizes it was written with, so xterm.js wraps it like it did live
+    const historyRestored = new Promise<void>((resolve) => {
+        for (const segment of openContract.history) {
+            if (segment.Resize) {
+                const { cols, rows } = segment.Resize;
+                terminal.write("", () => terminal.resize(cols, rows));
+            } else {
+                terminal.write(segment.Data);
+            }
+        }
 
-    const unlistenTerminalShellReadEvent = await events.terminalShellReadEvent.listen(async (eventData) => {
-        if (eventData.payload.id !== route.params.terminalId) return;
-
-        terminal.write(eventData.payload.data);
+        terminal.write("", () => {
+            isHistoryBeingRestored = false;
+            resolve();
+        });
     });
 
-    const unlistenTerminalClosedEvent = await events.terminalClosedEvent.listen((event) => {
-        if (event.payload !== route.params.terminalId) return;
-
-        isTerminalBeingClosed = true;
-
-        navigateTo({ name: "index-project-id-terminal" });
-    });
-
-    cleanup = () => {
-        unlistenResize();
-        unlistenTerminalShellReadEvent();
-        unlistenTerminalClosedEvent();
-        terminal.dispose();
-    };
+    for (const data of pendingOutput) {
+        terminal.write(data);
+    }
+    pendingOutput = undefined;
 
     terminal.focus();
 
-    // The history was written for the size of the shell, it has to be restored completely before the size changes
+    // The size may only change once the history is restored completely
     await historyRestored;
-    isHistoryBeingRestored = false;
 
-    const dims = fitAddon.proposeDimensions();
-    const colsChanged = columnsResizable && dims?.cols != openContract.size.cols;
-    const sizeChanged = colsChanged || dims?.rows != openContract.size.rows;
-    if (sizeChanged) {
-        resizeTerminal();
-    }
+    if (isUnmounted) return;
+
+    const resizeObserver = new ResizeObserver(lodDebounce(resizeTerminal, 100));
+    resizeObserver.observe(termElement.value!);
+    onDispose(() => resizeObserver.disconnect());
 });
 
-onBeforeUnmount(async () => {
-    await replaceTerminalHistory();
-    cleanup();
-});
+onBeforeUnmount(() => {
+    isUnmounted = true;
 
-const loadOpenContract = async () => {
-    const openResult = await commands.terminalGetOneOpen(route.params.terminalId);
-
-    if (openResult.status === "error") {
-        notify.error(t("terminal.open.error"), { error: openResult.error });
-        return;
+    for (const dispose of disposers) {
+        dispose();
     }
-
-    columnsResizable = openResult.data.columnsResizable;
-
-    return { history: openResult.data.history, size: openResult.data.shellSize };
-};
+});
 
 const writeToTerminal = async (data: string) => {
     const writeResult = await commands.terminalShellWrite(route.params.terminalId, data);
@@ -195,12 +211,16 @@ const writeToTerminal = async (data: string) => {
     }
 };
 
-const resizeTerminal = lodDebounce(async () => {
+const resizeTerminal = async () => {
     const dims = fitAddon.proposeDimensions();
 
-    if (!dims) return;
+    if (!dims || isUnmounted) return;
 
-    terminal.resize(columnsResizable ? dims.cols : terminal.cols, dims.rows);
+    const cols = columnsResizable ? dims.cols : terminal.cols;
+
+    if (cols === terminal.cols && dims.rows === terminal.rows) return;
+
+    terminal.resize(cols, dims.rows);
 
     const resizeResult = await commands.terminalShellResize(route.params.terminalId, {
         cols: terminal.cols,
@@ -209,18 +229,6 @@ const resizeTerminal = lodDebounce(async () => {
 
     if (resizeResult.status === "error") {
         console.error("Error while resizing terminal");
-        return;
-    }
-}, 500);
-
-const replaceTerminalHistory = async () => {
-    if (isTerminalBeingClosed) return;
-
-    const serialize = serializeAddon.serialize();
-
-    const replaceResult = await commands.terminalReplaceHistory(route.params.terminalId, serialize);
-    if (replaceResult.status === "error") {
-        console.error("failed to replace temrinal history", replaceResult.error);
     }
 };
 

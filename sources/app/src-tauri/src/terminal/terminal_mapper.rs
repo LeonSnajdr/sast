@@ -20,6 +20,7 @@ impl TerminalOpenContract {
 	pub fn from(value: TerminalOpenModel) -> Self {
 		Self {
 			history: value.history,
+			history_size: value.history_size,
 			shell_size: value.shell_size,
 			columns_resizable: value.columns_resizable,
 		}

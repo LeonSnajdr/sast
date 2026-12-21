@@ -7,5 +7,4 @@ pub enum Error {
 	AlreadyExists,
 	NotExists,
 	HasUsages,
-	EventEmit,
 }

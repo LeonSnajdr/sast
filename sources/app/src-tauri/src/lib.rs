@@ -40,9 +40,9 @@ fn specta_builder() -> Builder<tauri::Wry> {
 			project_delete_one,
 			terminal_create,
 			terminal_shell_write,
-			terminal_get_one_open,
+			terminal_attach,
+			terminal_detach,
 			terminal_get_one_info,
-			terminal_replace_history,
 			terminal_get_many_info,
 			terminal_shell_resize,
 			terminal_close,
@@ -78,7 +78,6 @@ fn specta_builder() -> Builder<tauri::Wry> {
 			TerminalCreatedEvent,
 			TerminalUpdatedEvent,
 			TerminalShellStatusChangedEvent,
-			TerminalShellReadEvent,
 			TaskSetSessionStartedEvent,
 			TaskSetSessionFinishedEvent,
 			TaskSetSessionUpdatedEvent
@@ -118,6 +117,7 @@ pub fn run() {
 		.invoke_handler(builder.invoke_handler())
 		.setup(move |app| {
 			builder.mount_events(app)?;
+			terminal::terminal_events::forward_to_frontend(app.handle().clone());
 
 			if let Some(window) = app.get_webview_window("main") {
 				#[cfg(any(target_os = "windows", target_os = "linux"))]

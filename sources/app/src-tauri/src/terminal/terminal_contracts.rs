@@ -2,6 +2,7 @@ use crate::task::task_contracts::TaskInfoContract;
 use crate::task_set::task_set_contracts::TaskSetInfoContract;
 use crate::terminal::shell::shell_contracts::ShellSizeContract;
 use crate::terminal::terminal_enums::{TerminalHistoryPersistence, TerminalShellStatus};
+use crate::terminal::terminal_output::TerminalOutputSegment;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
@@ -20,7 +21,9 @@ pub struct TerminalCreateContract {
 #[derive(Debug, Type, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalOpenContract {
-	pub history: String,
+	/// Replayed in order, starting with the history size
+	pub history: Vec<TerminalOutputSegment>,
+	pub history_size: ShellSizeContract,
 	pub shell_size: ShellSizeContract,
 	pub columns_resizable: bool,
 }

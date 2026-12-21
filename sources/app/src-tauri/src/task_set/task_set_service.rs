@@ -84,7 +84,7 @@ pub async fn start_one(app_handle: AppHandle, project_id: Uuid, task_set_id: Uui
 	for task_set_task_info in task_set_task_infos {
 		task_set_session_service::start_task(&app_handle, &session_id, &task_set_task_info.task_id).await?;
 
-		let successful = start_task_set_task(&app_handle, &project_id, &task_set_task_info).await?;
+		let successful = start_task_set_task(&project_id, &task_set_task_info).await?;
 
 		if !successful {
 			task_set_session_service::finish_task(&app_handle, &session_id, &task_set_task_info.task_id, TaskSetSessionTaskStatus::Failed).await?;
@@ -153,7 +153,7 @@ async fn restart_tasks(app_handle: &AppHandle, project_id: &Uuid, session_id: &U
 		let successful = if is_terminal_existing {
 			restart_task_set_task(&task_filter, task_set_task_info).await?
 		} else {
-			start_task_set_task(app_handle, project_id, task_set_task_info).await?
+			start_task_set_task(project_id, task_set_task_info).await?
 		};
 
 		if !successful {
@@ -175,17 +175,14 @@ async fn restart_tasks(app_handle: &AppHandle, project_id: &Uuid, session_id: &U
 	Ok(())
 }
 
-async fn start_task_set_task(app_handle: &AppHandle, project_id: &Uuid, task_set_task_info: &TaskSetTaskInfoModel) -> Result<bool> {
-	let app_handle_clone = app_handle.clone();
+async fn start_task_set_task(project_id: &Uuid, task_set_task_info: &TaskSetTaskInfoModel) -> Result<bool> {
 	let create_contract = task_set_task_service::build_terminal_create_contract(project_id.clone(), &task_set_task_info).await?;
 	let spawn_contract = task_set_task_service::build_shell_spawn_contract(&task_set_task_info).await?;
 
 	if task_set_task_info.blocking {
-		terminal_service::create_blocking(app_handle_clone, create_contract, spawn_contract).await
+		terminal_service::create_blocking(create_contract, spawn_contract).await
 	} else {
-		terminal_service::create(app_handle_clone, create_contract, Some(spawn_contract))
-			.await
-			.map(|_| true)
+		terminal_service::create(create_contract, Some(spawn_contract)).await.map(|_| true)
 	}
 }
 
