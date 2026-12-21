@@ -1,5 +1,6 @@
 use crate::error::Error;
 use crate::prelude::*;
+use crate::terminal::shell::Shell;
 use crate::terminal::terminal_filters::TerminalFilter;
 use crate::terminal::terminal_models::{TerminalInfoModel, TerminalOpenModel};
 use crate::terminal::Terminal;
@@ -39,6 +40,7 @@ pub async fn get_one_open(id: &Uuid) -> Result<TerminalOpenModel> {
 	let open_model = TerminalOpenModel {
 		history: terminal.history.read().await.clone(),
 		shell_size: terminal.meta.shell_size.read().await.clone(),
+		columns_resizable: Shell::columns_resizable(),
 	};
 
 	Ok(open_model)

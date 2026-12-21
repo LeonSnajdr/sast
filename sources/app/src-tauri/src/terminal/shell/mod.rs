@@ -1,3 +1,5 @@
+#[cfg(target_os = "windows")]
+pub mod shell_conpty;
 pub mod shell_contracts;
 pub mod shell_enums;
 pub mod shell_events;
@@ -50,7 +52,18 @@ impl Shell {
 		drop(pair.slave);
 
 		let reader = Arc::new(std::sync::Mutex::new(pair.master.try_clone_reader().unwrap()));
+		let mut incomplete_output = Vec::new();
 		let mut writer = pair.master.take_writer().unwrap();
+
+		let (shell_sender, mut shell_receiver) = channel::<ShellInputEvent>(32);
+
+		// Weak, the reader must not keep the channel open, it only ends once the writing thread dropped the pty
+		#[cfg(target_os = "windows")]
+		let reply_sender = shell_sender.downgrade();
+		#[cfg(target_os = "windows")]
+		let mut startup_queries = shell_conpty::ConptyStartupQueries::new();
+
+		*self.shell_sender.lock().await = Some(shell_sender);
 
 		let id_clone = self.id.clone();
 		let terminal_sender = Arc::clone(&self.terminal_sender);
@@ -63,7 +76,7 @@ impl Shell {
 					let mut buffer = [0u8; 1024];
 					match reader_clone.lock().unwrap().read(&mut buffer) {
 						Ok(0) => None,
-						Ok(n) => Some(String::from_utf8_lossy(&buffer[..n]).to_string()),
+						Ok(n) => Some(buffer[..n].to_vec()),
 						Err(_error) => None,
 					}
 				})
@@ -71,8 +84,26 @@ impl Shell {
 				.unwrap();
 
 				match result {
-					Some(output) => {
-						Self::send_output_event(&terminal_sender, ShellOutputEventData::Data(output)).await;
+					Some(bytes) => {
+						incomplete_output.extend(bytes);
+						let output = Self::take_complete_text(&mut incomplete_output);
+
+						#[cfg(target_os = "windows")]
+						let output = {
+							let mut output = output;
+
+							if let Some(reply) = startup_queries.answer(&mut output) {
+								if let Some(reply_sender) = reply_sender.upgrade() {
+									let _ = reply_sender.send(ShellInputEvent::Write(reply)).await;
+								}
+							}
+
+							output
+						};
+
+						if !output.is_empty() {
+							Self::send_output_event(&terminal_sender, ShellOutputEventData::Data(output)).await;
+						}
 					}
 					None => break,
 				}
@@ -81,11 +112,9 @@ impl Shell {
 			log::info!("Shell {} read thread closed", id_clone);
 		});
 
-		let (shell_sender, mut shell_receiver) = channel::<ShellInputEvent>(32);
-		*self.shell_sender.lock().await = Some(shell_sender);
-
 		let id_clone = self.id.clone();
 		let force_kill = spawn_contract.force_kill;
+		let columns_resizable = Self::columns_resizable();
 		tokio::spawn(async move {
 			while let Some(event) = shell_receiver.recv().await {
 				match event {
@@ -96,17 +125,16 @@ impl Shell {
 						}
 					}
 					ShellInputEvent::Resize(resize_contract) => {
-						/*	NOTE: This is a workaround required for ConPTY on Windows.
-							We handle column resizing only on the client side; the backend always assumes the column count remains constant.
-							This is necessary because ConPTY handles column resizing differently; instead of bringing parts of the scrollback
-							back into the viewport, new lines are inserted at the bottom (ie. the same behavior as if there was no scrollback).
-						*/
-						let current_cols = pair.master.get_size().unwrap().cols;
+						let cols = if columns_resizable {
+							resize_contract.cols
+						} else {
+							pair.master.get_size().unwrap().cols
+						};
 
 						pair.master
 							.resize(PtySize {
 								rows: resize_contract.rows,
-								cols: current_cols,
+								cols,
 								..PtySize::default()
 							})
 							.unwrap();
@@ -224,6 +252,32 @@ impl Shell {
 		}
 
 		cmd
+	}
+
+	/*	NOTE: The ConPTY built into Windows cannot change the column count, it rewraps its own copy of the screen
+		and gets out of sync with xterm.js, which duplicates or drops lines. Without the shipped ConPTY the columns
+		stay fixed and only the rows follow the window size.
+	*/
+	pub fn columns_resizable() -> bool {
+		#[cfg(target_os = "windows")]
+		return shell_conpty::is_shipped_conpty_available();
+
+		#[cfg(not(target_os = "windows"))]
+		return true;
+	}
+
+	/// The output is read in chunks that can end in the middle of a character, its bytes stay behind for the next chunk
+	fn take_complete_text(bytes: &mut Vec<u8>) -> String {
+		let complete_len = match std::str::from_utf8(bytes) {
+			Err(error) if error.error_len().is_none() => error.valid_up_to(),
+			_ => bytes.len(),
+		};
+
+		let rest = bytes.split_off(complete_len);
+		let text = String::from_utf8_lossy(bytes).to_string();
+		*bytes = rest;
+
+		text
 	}
 
 	pub async fn write(&self, data: String) {

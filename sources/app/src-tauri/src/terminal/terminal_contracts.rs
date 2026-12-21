@@ -22,6 +22,7 @@ pub struct TerminalCreateContract {
 pub struct TerminalOpenContract {
 	pub history: String,
 	pub shell_size: ShellSizeContract,
+	pub columns_resizable: bool,
 }
 
 #[derive(Debug, Clone, Type, Serialize, Deserialize)]

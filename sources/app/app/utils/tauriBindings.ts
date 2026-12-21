@@ -590,6 +590,7 @@ export type TerminalInfoContract_Serialize = {
 export type TerminalOpenContract = {
 	history: string,
 	shellSize: ShellSizeContract,
+	columnsResizable: boolean,
 };
 
 export type TerminalShellReadEvent = TerminalShellReadEventData;

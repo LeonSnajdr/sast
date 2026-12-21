@@ -5,6 +5,7 @@ use uuid::Uuid;
 pub struct TerminalOpenModel {
 	pub history: String,
 	pub shell_size: ShellSizeContract,
+	pub columns_resizable: bool,
 }
 
 pub struct TerminalInfoModel {
