@@ -3,12 +3,12 @@ use crate::prelude::*;
 use crate::terminal::terminal_filters::TerminalFilter;
 use crate::terminal::terminal_models::{TerminalInfoModel, TerminalOpenModel};
 use crate::terminal::Terminal;
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-static STATE: Lazy<PtyState> = Lazy::new(|| PtyState {
+static STATE: LazyLock<PtyState> = LazyLock::new(|| PtyState {
 	terminals: RwLock::new(Vec::new()),
 });
 

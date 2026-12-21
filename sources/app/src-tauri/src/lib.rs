@@ -23,9 +23,10 @@ use crate::task_set::task_set_commands::*;
 use crate::terminal::terminal_commands::*;
 use crate::terminal::terminal_events::*;
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-	let builder = Builder::<tauri::Wry>::new()
+fn specta_builder() -> Builder<tauri::Wry> {
+	Builder::<tauri::Wry>::new()
+		// The frontend checks the { status: "ok" | "error" } results of the commands
+		.error_handling(tauri_specta::ErrorHandlingMode::Result)
 		.commands(collect_commands![
 			setting_initialize,
 			setting_get_default,
@@ -81,11 +82,18 @@ pub fn run() {
 			TaskSetSessionStartedEvent,
 			TaskSetSessionFinishedEvent,
 			TaskSetSessionUpdatedEvent
-		]);
+		])
+}
+
+const BINDINGS_PATH: &str = "../app/utils/tauriBindings.ts";
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+	let builder = specta_builder();
 
 	#[cfg(debug_assertions)]
 	builder
-		.export(specta_typescript::Typescript::default(), "../app/utils/tauriBindings.ts")
+		.export(specta_typescript::Typescript::default(), BINDINGS_PATH)
 		.expect("Failed to export typescript bindings");
 
 	tauri::Builder::default()
@@ -109,7 +117,7 @@ pub fn run() {
 		.plugin(tauri_plugin_os::init())
 		.invoke_handler(builder.invoke_handler())
 		.setup(move |app| {
-			builder.mount_events(app);
+			builder.mount_events(app)?;
 
 			if let Some(window) = app.get_webview_window("main") {
 				#[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -130,4 +138,15 @@ pub fn run() {
 		})
 		.run(tauri::generate_context!())
 		.expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+	/// Regenerates the TypeScript bindings without starting the app: cargo test export_bindings
+	#[test]
+	fn export_bindings() {
+		super::specta_builder()
+			.export(specta_typescript::Typescript::default(), super::BINDINGS_PATH)
+			.expect("Failed to export typescript bindings");
+	}
 }

@@ -1,4 +1,4 @@
-use once_cell::sync::OnceCell;
+use std::sync::OnceLock;
 use sqlx::{sqlite::SqliteConnectOptions, Pool, Sqlite, SqlitePool};
 use std::fs::create_dir_all;
 use std::str::FromStr;
@@ -7,7 +7,7 @@ use tauri::{
 	Manager, Runtime,
 };
 
-static POOL: OnceCell<Pool<Sqlite>> = OnceCell::new();
+static POOL: OnceLock<Pool<Sqlite>> = OnceLock::new();
 
 fn build_data_dir<R: Runtime>(app: &tauri::AppHandle<R>) -> Option<String> {
 	if cfg!(debug_assertions) {

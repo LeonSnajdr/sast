@@ -97,7 +97,7 @@ const folderColor = ref("info");
 
 const keybind = computed({
     get() {
-        return selectedProject.value.quickSwitchKeybind;
+        return selectedProject.value.quickSwitchKeybind ?? null;
     },
     set(newVal) {
         selectedProject.value.quickSwitchKeybind = newVal;

@@ -6,32 +6,68 @@
       {
         "name": "id: Uuid",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "project",
+            "name": "id"
+          }
+        }
       },
       {
         "name": "name",
         "ordinal": 1,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project",
+            "name": "name"
+          }
+        }
       },
       {
         "name": "favorite",
         "ordinal": 2,
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "project",
+            "name": "favorite"
+          }
+        }
       },
       {
         "name": "quick_switch_keybind",
         "ordinal": 3,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project",
+            "name": "quick_switch_keybind"
+          }
+        }
       },
       {
         "name": "date_created: DateTime<Utc>",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project",
+            "name": "date_created"
+          }
+        }
       },
       {
         "name": "date_last_opened: DateTime<Utc>",
         "ordinal": 5,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "project",
+            "name": "date_last_opened"
+          }
+        }
       }
     ],
     "parameters": {

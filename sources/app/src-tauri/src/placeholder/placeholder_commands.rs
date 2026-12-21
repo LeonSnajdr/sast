@@ -5,7 +5,6 @@ use crate::placeholder::placeholder_service;
 use crate::prelude::*;
 
 #[tauri::command]
-#[specta::specta]
 pub async fn placeholder_create(placeholder_create_contract: PlaceholderCreateContract) -> Result<PlaceholderContract> {
 	let placeholder = placeholder_service::create(placeholder_create_contract).await?;
 
@@ -13,7 +12,6 @@ pub async fn placeholder_create(placeholder_create_contract: PlaceholderCreateCo
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn placeholder_get_many(project_id: Uuid) -> Result<Vec<PlaceholderContract>> {
 	let placeholders = placeholder_service::get_many(project_id).await?;
 
@@ -21,7 +19,6 @@ pub async fn placeholder_get_many(project_id: Uuid) -> Result<Vec<PlaceholderCon
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn placeholder_get_one(id: Uuid) -> Result<PlaceholderContract> {
 	let placeholder = placeholder_service::get_one(id).await?;
 
@@ -29,7 +26,6 @@ pub async fn placeholder_get_one(id: Uuid) -> Result<PlaceholderContract> {
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn placeholder_update_one(placeholder_update_contract: PlaceholderUpdateContract) -> Result<()> {
 	placeholder_service::update_one(placeholder_update_contract).await?;
 
@@ -37,7 +33,6 @@ pub async fn placeholder_update_one(placeholder_update_contract: PlaceholderUpda
 }
 
 #[tauri::command]
-#[specta::specta]
 pub async fn placeholder_delete_one(id: Uuid) -> Result<()> {
 	placeholder_service::delete_one(id).await?;
 
