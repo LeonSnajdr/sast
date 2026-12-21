@@ -61,33 +61,36 @@ onMounted(async () => {
 
     if (!openContract) return;
 
+    // Vuetify 4 types theme colors as string | number | color object, the terminal colors in vuetify.config.ts are hex strings
+    const terminalColors = theme.current.value.colors as Readonly<Record<string, string>>;
+
     terminal = new Terminal({
         cursorStyle: "bar",
         cursorInactiveStyle: "none",
         fontSize: 16,
         theme: {
-            background: theme.current.value.colors["terminal-background"],
-            foreground: theme.current.value.colors["terminal-foreground"],
-            cursor: theme.current.value.colors["terminal-cursor"],
-            selectionForeground: theme.current.value.colors["terminal-selectionForeground"],
-            selectionBackground: theme.current.value.colors["terminal-selectionBackground"],
-            selectionInactiveBackground: theme.current.value.colors["terminal-selectionInactiveBackground"],
-            white: theme.current.value.colors["terminal-white"],
-            brightWhite: theme.current.value.colors["terminal-brightWhite"],
-            black: theme.current.value.colors["terminal-black"],
-            brightBlack: theme.current.value.colors["terminal-brightBlack"],
-            blue: theme.current.value.colors["terminal-blue"],
-            brightBlue: theme.current.value.colors["terminal-brightBlue"],
-            cyan: theme.current.value.colors["terminal-cyan"],
-            brightCyan: theme.current.value.colors["terminal-brightCyan"],
-            green: theme.current.value.colors["terminal-green"],
-            brightGreen: theme.current.value.colors["terminal-brightGreen"],
-            magenta: theme.current.value.colors["terminal-magenta"],
-            brightMagenta: theme.current.value.colors["terminal-brightMagenta"],
-            red: theme.current.value.colors["terminal-red"],
-            brightRed: theme.current.value.colors["terminal-brightRed"],
-            yellow: theme.current.value.colors["terminal-yellow"],
-            brightYellow: theme.current.value.colors["terminal-brightYellow"]
+            background: terminalColors["terminal-background"],
+            foreground: terminalColors["terminal-foreground"],
+            cursor: terminalColors["terminal-cursor"],
+            selectionForeground: terminalColors["terminal-selectionForeground"],
+            selectionBackground: terminalColors["terminal-selectionBackground"],
+            selectionInactiveBackground: terminalColors["terminal-selectionInactiveBackground"],
+            white: terminalColors["terminal-white"],
+            brightWhite: terminalColors["terminal-brightWhite"],
+            black: terminalColors["terminal-black"],
+            brightBlack: terminalColors["terminal-brightBlack"],
+            blue: terminalColors["terminal-blue"],
+            brightBlue: terminalColors["terminal-brightBlue"],
+            cyan: terminalColors["terminal-cyan"],
+            brightCyan: terminalColors["terminal-brightCyan"],
+            green: terminalColors["terminal-green"],
+            brightGreen: terminalColors["terminal-brightGreen"],
+            magenta: terminalColors["terminal-magenta"],
+            brightMagenta: terminalColors["terminal-brightMagenta"],
+            red: terminalColors["terminal-red"],
+            brightRed: terminalColors["terminal-brightRed"],
+            yellow: terminalColors["terminal-yellow"],
+            brightYellow: terminalColors["terminal-brightYellow"]
         },
         cols: openContract.size.cols,
         rows: openContract.size.rows,

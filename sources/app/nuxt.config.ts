@@ -9,6 +9,17 @@ export default defineNuxtConfig({
         envPrefix: ["VITE_", "TAURI_"],
         server: {
             strictPort: true
+        },
+        // Overlays inside dialogs stack correctly in dev mode only if Vite bundles them together
+        // https://vuetifyjs.com/en/getting-started/upgrade-guide/#vite-overlay-z-index-in-dev-mode
+        optimizeDeps: {
+            include: [
+                "vuetify/components/VOverlay",
+                "vuetify/components/VDialog",
+                "vuetify/components/VMenu",
+                "vuetify/components/VSelect",
+                "vuetify/components/VTooltip"
+            ]
         }
     },
     experimental: {
@@ -29,7 +40,7 @@ export default defineNuxtConfig({
         defaultLocale: "en",
         strategy: "no_prefix"
     },
-    css: ["./assets/styles/global.scss"],
+    css: ["~/assets/styles/global.scss"],
     vuetify: {
         moduleOptions: {
             styles: {
@@ -62,10 +73,6 @@ export default defineNuxtConfig({
                     { name: "findLast", as: "lodFindLast" },
                     { name: "remove", as: "lodRemove" }
                 ]
-            },
-            {
-                from: "vuetify",
-                imports: [{ name: "useHotkey", as: "useHotkey" }]
             },
             {
                 from: "@vueuse/integrations/useFuse",

@@ -3,7 +3,7 @@
         <VList class="mt-n2">
             <VListItem height="48">
                 <VListItemTitle>
-                    <span class="text-body-1">{{ $t("setting.title") }}</span>
+                    <span class="text-body-large">{{ $t("setting.title") }}</span>
                 </VListItemTitle>
             </VListItem>
             <VDivider />

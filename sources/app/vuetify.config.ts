@@ -1,7 +1,6 @@
 import { defineVuetifyConfiguration } from "vuetify-nuxt-module/custom-configuration";
 
 export default defineVuetifyConfiguration({
-    labComponents: true,
     theme: {
         defaultTheme: "system",
         // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/composables/theme.ts#L128
@@ -193,7 +192,7 @@ export default defineVuetifyConfiguration({
             class: "d-flex flex-column",
 
             VCardTitle: {
-                class: "text-h6 font-weight-light d-flex ga-2 align-center",
+                class: "text-title-large font-weight-light d-flex ga-2 align-center",
 
                 VIcon: {
                     size: "small"
@@ -208,7 +207,7 @@ export default defineVuetifyConfiguration({
             },
             VListItem: {
                 VListItemTitle: {
-                    class: "text-caption d-flex align-center"
+                    class: "text-body-small d-flex align-center"
                 }
             }
         },
@@ -257,11 +256,10 @@ export default defineVuetifyConfiguration({
             elevation: "0",
 
             VAppBarTitle: {
-                class: "text-body-1"
+                class: "text-body-large"
             }
         },
         VBtn: {
-            class: "text-none",
             variant: "text"
         },
         VBtnToggle: {

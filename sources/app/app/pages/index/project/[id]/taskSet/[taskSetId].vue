@@ -40,7 +40,7 @@
                     <div class="d-flex">
                         <div class="w-100">
                             <p class="text-truncate">{{ taskSetTask.taskName }}</p>
-                            <p class="text-caption text-medium-emphasis">
+                            <p class="text-body-small text-medium-emphasis">
                                 {{ $t("task.table.column.dateLastUpdated") }} {{ useLocaleTimeAgo(taskSetTask.taskDateLastUpdated) }}
                             </p>
                         </div>

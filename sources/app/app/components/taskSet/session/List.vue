@@ -4,8 +4,8 @@
             <template #prepend>
                 <BaseIconIndeterminate :color :icon :indeterminate class="mr-2" />
             </template>
-            <VListItemTitle class="text-body-2">{{ sessionTask.taskName }}</VListItemTitle>
-            <VListItemSubtitle class="text-caption">
+            <VListItemTitle class="text-body-medium">{{ sessionTask.taskName }}</VListItemTitle>
+            <VListItemSubtitle class="text-body-small">
                 <component :is="$slots.default" />
             </VListItemSubtitle>
             <template #append>
