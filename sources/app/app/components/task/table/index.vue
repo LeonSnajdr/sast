@@ -1,5 +1,5 @@
 <template>
-    <VDataTableVirtual :headers="headers" :hideDefaultHeader="inline" :items="tasks" :rowProps="getRowProps" hideDefaultFooter>
+    <VDataTableVirtual :headers="headers" :hideDefaultHeader="inline" :items="tasks" :rowProps="getRowProps">
         <template #[`item.actions`]="{ item }">
             <TaskTableColumnActions :task="item" />
         </template>

@@ -111,18 +111,16 @@ export default defineVuetifyConfiguration({
             }
         }
     },
+    display: {
+        // Vuetify 3 breakpoints
+        thresholds: { md: 960, lg: 1280, xl: 1920, xxl: 2560 }
+    },
     defaults: {
         VSnackbar: {
             timeout: 5000,
             color: "info",
             location: "bottom right",
             class: "text-break"
-        },
-        VBanner: {
-            style: "flex: unset",
-            rounded: true,
-            border: true,
-            elevation: 1
         },
         VSwitch: {
             color: "primary",
@@ -165,13 +163,6 @@ export default defineVuetifyConfiguration({
         VField: {
             variant: "outlined"
         },
-        VTable: {
-            VPagination: {
-                density: "comfortable",
-                showFirstLastPage: true,
-                totalVisible: 6
-            }
-        },
         VDataTable: {
             density: "comfortable",
             hover: true
@@ -192,7 +183,7 @@ export default defineVuetifyConfiguration({
             class: "d-flex flex-column",
 
             VCardTitle: {
-                class: "text-title-large font-weight-light d-flex ga-2 align-center",
+                class: "font-weight-light d-flex ga-2 align-center",
 
                 VIcon: {
                     size: "small"
@@ -215,6 +206,9 @@ export default defineVuetifyConfiguration({
             class: "border-b",
             color: "surface"
         },
+        VDivider: {
+            color: "#808080"
+        },
         VProgressCircular: {
             size: 20
         },
@@ -228,11 +222,6 @@ export default defineVuetifyConfiguration({
 
             VTab: {
                 class: "font-weight-bold px-2"
-            }
-        },
-        VExpansionPanel: {
-            VExpansionPanelText: {
-                class: "pt-2"
             }
         },
         VDialog: {
@@ -267,21 +256,7 @@ export default defineVuetifyConfiguration({
         },
         VIconBtn: {
             rounded: "lg",
-            variant: "text",
-            sizes: [
-                ["x-small", 24],
-                ["small", 28],
-                ["default", 32],
-                ["large", 36],
-                ["x-large", 40]
-            ],
-            iconSizes: [
-                ["x-small", 12],
-                ["small", 16],
-                ["default", 20],
-                ["large", 24],
-                ["x-large", 28]
-            ]
+            variant: "text"
         },
         VHotkey: {
             variant: "contained"

@@ -1,5 +1,5 @@
 <template>
-    <VBtn :to="{ name: 'index-project-id-terminal-terminalId', params: { id: route.params.id, terminalId: terminal.id } }" class="ml-2 px-2 text-body-medium">
+    <VBtn :to="{ name: 'index-project-id-terminal-terminalId', params: { id: route.params.id, terminalId: terminal.id } }" class="ml-2 px-2 text-body-medium font-weight-medium" style="line-height: normal">
         <template #prepend>
             <div class="d-flex ga-1">
                 <TerminalShellStatusBadge :shellStatus="terminal.shellStatus" offsetX="-2" offsetY="-2">
