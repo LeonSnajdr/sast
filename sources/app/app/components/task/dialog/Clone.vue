@@ -15,7 +15,7 @@
                         autofocus
                     />
                 </VRowSingle>
-                <TaskFieldName v-model="taskClone.newName" :disabled="loading" autofocus />
+                <TaskFieldName v-model="taskClone.newName" :disabled="loading" />
                 <VRowSingle>
                     <VDataTable
                         :headers="headers"
