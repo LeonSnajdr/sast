@@ -41,6 +41,22 @@ pub async fn detach(id: Uuid, subscriber_id: u32) -> Result<()> {
 	terminal.detach(subscriber_id).await
 }
 
+/// A reloaded page cannot detach itself
+pub async fn detach_all() -> Result<()> {
+	for terminal in terminal_repository::get_many(&TerminalFilter::default()).await {
+		// The terminal can be closed in the meantime
+		let _ = terminal.detach_all().await;
+	}
+
+	Ok(())
+}
+
+pub async fn acknowledge_output(id: Uuid, subscriber_id: u32, len: usize) -> Result<()> {
+	let terminal = terminal_repository::get_one(&id).await?;
+
+	terminal.acknowledge_output(subscriber_id, len).await
+}
+
 pub async fn close(id: Uuid) -> Result<()> {
 	match terminal_repository::get_one(&id).await {
 		Ok(terminal) => terminal.close().await,

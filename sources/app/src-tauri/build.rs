@@ -63,7 +63,7 @@ mod conpty {
 		let system32 = PathBuf::from(std::env::var("SystemRoot").unwrap_or_else(|_| "C:\\Windows".into())).join("System32");
 
 		run(Command::new(system32.join("curl.exe"))
-			.args(["--fail", "--silent", "--show-error", "--location", "--output"])
+			.args(["--fail", "--silent", "--show-error", "--location", "--retry", "3", "--output"])
 			.arg(&nupkg_path)
 			.arg(URL));
 

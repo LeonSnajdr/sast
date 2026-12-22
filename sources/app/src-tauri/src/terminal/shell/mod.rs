@@ -6,7 +6,7 @@ pub mod shell_enums;
 use crate::terminal::shell::shell_contracts::{ShellSizeContract, ShellSpawnContract};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem};
 use std::io::{ErrorKind, Read, Write};
-use std::sync::mpsc;
+use std::sync::{mpsc, Arc, Condvar, Mutex};
 
 const READ_BUFFER_LEN: usize = 64 * 1024;
 
@@ -17,12 +17,42 @@ pub struct ShellExit {
 	pub message: String,
 }
 
-/// Dropping it can block on Windows
-pub struct ShellProcess {
+/// The pseudo terminal of a running shell
+struct Pty {
 	master: Box<dyn MasterPty + Send>,
 	writer: mpsc::Sender<Vec<u8>>,
+}
+
+pub struct ShellProcess {
+	/// None once the shell exited
+	pty: Option<Pty>,
 	killer: Box<dyn ChildKiller + Send + Sync>,
+	output_gate: Arc<OutputGate>,
 	columns_resizable: bool,
+	#[cfg(unix)]
+	process_id: Option<libc::pid_t>,
+	/// The command that ran in the shell when it was killed
+	#[cfg(unix)]
+	foreground_group: Option<libc::pid_t>,
+}
+
+/// Pauses the reading, the pseudo terminal then blocks the shell
+#[derive(Default)]
+struct OutputGate {
+	paused: Mutex<bool>,
+	changed: Condvar,
+}
+
+impl OutputGate {
+	fn set_paused(&self, paused: bool) {
+		*self.paused.lock().unwrap() = paused;
+		self.changed.notify_all();
+	}
+
+	fn wait(&self) {
+		let paused = self.paused.lock().unwrap();
+		drop(self.changed.wait_while(paused, |paused| *paused).unwrap());
+	}
 }
 
 impl ShellProcess {
@@ -47,6 +77,9 @@ impl ShellProcess {
 			.map_err(|error| format!("Failed to start the shell: {error:#}"))?;
 		let killer = child.clone_killer();
 
+		#[cfg(unix)]
+		let process_id = child.process_id().map(|id| id as libc::pid_t);
+
 		drop(pair.slave);
 
 		let (writer_sender, writer_receiver) = mpsc::channel::<Vec<u8>>();
@@ -61,6 +94,9 @@ impl ShellProcess {
 			}
 		});
 
+		let output_gate = Arc::new(OutputGate::default());
+		let reader_gate = Arc::clone(&output_gate);
+
 		#[cfg(target_os = "windows")]
 		let reply_sender = writer_sender.clone();
 
@@ -71,6 +107,8 @@ impl ShellProcess {
 			let mut startup_queries = shell_conpty::ConptyStartupQueries::new();
 
 			loop {
+				reader_gate.wait();
+
 				let len = match reader.read(&mut buffer) {
 					Ok(0) => break,
 					Ok(len) => len,
@@ -121,34 +159,75 @@ impl ShellProcess {
 		});
 
 		Ok(Self {
-			master: pair.master,
-			writer: writer_sender,
+			pty: Some(Pty {
+				master: pair.master,
+				writer: writer_sender,
+			}),
 			killer,
+			output_gate,
 			columns_resizable: Self::columns_resizable(),
+			#[cfg(unix)]
+			process_id,
+			#[cfg(unix)]
+			foreground_group: None,
 		})
 	}
 
 	pub fn write(&self, bytes: Vec<u8>) {
-		let _ = self.writer.send(bytes);
+		if let Some(pty) = &self.pty {
+			let _ = pty.writer.send(bytes);
+		}
 	}
 
 	pub fn resize(&self, size: &ShellSizeContract) {
+		let Some(pty) = &self.pty else { return };
 		let mut pty_size = Self::pty_size(size);
 
 		if !self.columns_resizable {
-			if let Ok(current_size) = self.master.get_size() {
+			if let Ok(current_size) = pty.master.get_size() {
 				pty_size.cols = current_size.cols;
 			}
 		}
 
-		if let Err(error) = self.master.resize(pty_size) {
+		if let Err(error) = pty.master.resize(pty_size) {
 			log::warn!("Shell resizing failed: {error:#}");
 		}
 	}
 
-	/// Terminates the shell on Windows and sends SIGHUP on Unix, the exit is reported through `on_exit`
+	pub fn set_output_paused(&self, paused: bool) {
+		self.output_gate.set_paused(paused);
+	}
+
+	/// Terminates the shell on Windows and asks it to exit with SIGHUP on Unix
 	pub fn kill(&mut self) {
+		#[cfg(unix)]
+		if let Some(group) = self.pty.as_ref().and_then(|pty| pty.master.process_group_leader()).filter(|group| *group > 1) {
+			self.foreground_group = Some(group);
+			unsafe { libc::killpg(group, libc::SIGHUP) };
+		}
+
 		let _ = self.killer.kill();
+	}
+
+	/// Kills what ignored `kill`. Windows needs nothing, closing the pseudo terminal already terminates its processes.
+	pub fn kill_forcefully(&self) {
+		#[cfg(unix)]
+		{
+			if let Some(group) = self.foreground_group {
+				unsafe { libc::killpg(group, libc::SIGKILL) };
+			}
+
+			if let Some(process_id) = self.process_id.filter(|_| self.pty.is_some()) {
+				unsafe { libc::kill(process_id, libc::SIGKILL) };
+			}
+		}
+	}
+
+	/// Ends the processes that are still attached. The output ends once they are gone.
+	pub fn close_pty(&mut self) {
+		// Can block on Windows
+		let pty = self.pty.take();
+		std::thread::spawn(move || drop(pty));
 	}
 
 	fn pty_size(size: &ShellSizeContract) -> PtySize {

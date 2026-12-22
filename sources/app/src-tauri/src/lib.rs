@@ -8,6 +8,7 @@ mod task;
 mod task_set;
 mod terminal;
 
+use tauri::webview::PageLoadEvent;
 use tauri::Manager;
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
@@ -42,6 +43,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
 			terminal_shell_write,
 			terminal_attach,
 			terminal_detach,
+			terminal_acknowledge_output,
 			terminal_get_one_info,
 			terminal_get_many_info,
 			terminal_shell_resize,
@@ -119,6 +121,11 @@ pub fn run() {
 		.plugin(tauri_plugin_opener::init())
 		.plugin(tauri_plugin_os::init())
 		.invoke_handler(builder.invoke_handler())
+		.on_page_load(|_, payload| {
+			if payload.event() == PageLoadEvent::Started {
+				tauri::async_runtime::spawn(terminal::terminal_service::detach_all());
+			}
+		})
 		.setup(move |app| {
 			builder.mount_events(app)?;
 			terminal::terminal_events::forward_to_frontend(app.handle().clone());

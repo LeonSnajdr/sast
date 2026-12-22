@@ -20,6 +20,8 @@ export const commands = {
 	terminalShellWrite: (id: string, data: string, options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("terminal_shell_write", { id, data }, options)),
 	terminalAttach: (id: string, output: Channel<string>, options?: InvokeOptions) => typedError<TerminalOpenContract, Error>(__TAURI_INVOKE("terminal_attach", { id, output }, options)),
 	terminalDetach: (id: string, outputId: number, options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("terminal_detach", { id, outputId }, options)),
+	/** Every subscriber has to acknowledge the output it processed, otherwise the shell is paused */
+	terminalAcknowledgeOutput: (id: string, outputId: number, len: number, options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("terminal_acknowledge_output", { id, outputId, len }, options)),
 	terminalGetOneInfo: (id: string, options?: InvokeOptions) => typedError<TerminalInfoContract_Serialize, Error>(__TAURI_INVOKE("terminal_get_one_info", { id }, options)),
 	terminalGetManyInfo: (filter: TerminalFilter_Deserialize, options?: InvokeOptions) => typedError<TerminalInfoContract_Serialize[], Error>(__TAURI_INVOKE("terminal_get_many_info", { filter }, options)),
 	terminalShellResize: (id: string, resizeContract: ShellSizeContract, options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("terminal_shell_resize", { id, resizeContract }, options)),

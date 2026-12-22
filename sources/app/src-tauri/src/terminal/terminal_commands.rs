@@ -34,6 +34,12 @@ pub async fn terminal_detach(id: Uuid, output_id: u32) -> Result<()> {
 	terminal_service::detach(id, output_id).await
 }
 
+/// Every subscriber has to acknowledge the output it processed, otherwise the shell is paused
+#[tauri::command]
+pub async fn terminal_acknowledge_output(id: Uuid, output_id: u32, len: u32) -> Result<()> {
+	terminal_service::acknowledge_output(id, output_id, len as usize).await
+}
+
 #[tauri::command]
 pub async fn terminal_close(id: Uuid) -> Result<()> {
 	terminal_service::close(id).await

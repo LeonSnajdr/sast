@@ -1,7 +1,7 @@
 use crate::terminal::shell::shell_contracts::ShellSizeContract;
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use std::collections::VecDeque;
+use std::collections::{BTreeMap, VecDeque};
 
 /// Roughly the 30000 lines of scrollback in xterm.js
 pub const OUTPUT_BUFFER_MAX_LEN: usize = 4 * 1024 * 1024;
@@ -19,6 +19,8 @@ pub enum TerminalOutputSegment {
 pub struct OutputBuffer {
 	segments: VecDeque<TerminalOutputSegment>,
 	start_size: ShellSizeContract,
+	/// Modes like the alternate screen or bracketed paste that the dropped output set
+	dropped_modes: BTreeMap<u16, bool>,
 	len: usize,
 	max_len: usize,
 }
@@ -28,6 +30,7 @@ impl OutputBuffer {
 		Self {
 			segments: VecDeque::new(),
 			start_size: size,
+			dropped_modes: BTreeMap::new(),
 			len: 0,
 			max_len,
 		}
@@ -39,7 +42,14 @@ impl OutputBuffer {
 	}
 
 	pub fn segments(&self) -> Vec<TerminalOutputSegment> {
-		self.segments.iter().cloned().collect()
+		let modes: String = self
+			.dropped_modes
+			.iter()
+			.map(|(mode, enabled)| format!("\x1b[?{mode}{}", if *enabled { 'h' } else { 'l' }))
+			.collect();
+		let modes = (!modes.is_empty()).then_some(TerminalOutputSegment::Data(modes));
+
+		modes.into_iter().chain(self.segments.iter().cloned()).collect()
 	}
 
 	pub fn push_data(&mut self, text: &str) {
@@ -70,9 +80,14 @@ impl OutputBuffer {
 			return;
 		}
 
+		let mut dropped = String::new();
+
 		while self.len > self.max_len {
 			match self.segments.pop_front() {
-				Some(TerminalOutputSegment::Data(text)) => self.len -= text.len(),
+				Some(TerminalOutputSegment::Data(text)) => {
+					self.len -= text.len();
+					dropped.push_str(&text);
+				}
 				Some(TerminalOutputSegment::Resize(size)) => self.start_size = size,
 				None => break,
 			}
@@ -84,7 +99,7 @@ impl OutputBuffer {
 		if let Some(TerminalOutputSegment::Data(text)) = self.segments.front_mut() {
 			if let Some(line_end) = text.find('\n') {
 				self.len -= line_end + 1;
-				text.drain(..=line_end);
+				dropped.extend(text.drain(..=line_end));
 			}
 
 			if text.is_empty() {
@@ -93,6 +108,25 @@ impl OutputBuffer {
 		}
 
 		self.apply_leading_resizes();
+		self.remember_modes(&dropped);
+	}
+
+	/// Finds DEC private modes, for example ESC [ ? 1049 h
+	fn remember_modes(&mut self, dropped: &str) {
+		for sequence in dropped.split("\x1b[?").skip(1) {
+			let Some(end) = sequence.find(|char: char| !char.is_ascii_digit() && char != ';') else {
+				continue;
+			};
+			let enabled = match sequence.as_bytes()[end] {
+				b'h' => true,
+				b'l' => false,
+				_ => continue,
+			};
+
+			for mode in sequence[..end].split(';').filter_map(|mode| mode.parse().ok()) {
+				self.dropped_modes.insert(mode, enabled);
+			}
+		}
 	}
 
 	fn apply_leading_resizes(&mut self) {
@@ -151,6 +185,17 @@ mod tests {
 		assert_eq!(buffer.start_size(), &size(100));
 		assert_eq!(buffer.segments(), vec![data("line")]);
 		assert_eq!(buffer.len, 4);
+	}
+
+	#[test]
+	fn keeps_the_modes_of_dropped_output() {
+		let mut buffer = OutputBuffer::new(size(80), SEGMENT_MAX_LEN + 10);
+
+		buffer.push_data("\x1b[?1049h\x1b[?25;2004h\x1b[?25l\x1b[?1$p");
+		buffer.push_data(&"x".repeat(SEGMENT_MAX_LEN));
+		buffer.push_data("rest of line\nline");
+
+		assert_eq!(buffer.segments(), vec![data("\x1b[?25l\x1b[?1049h\x1b[?2004h"), data("line")]);
 	}
 
 	#[test]

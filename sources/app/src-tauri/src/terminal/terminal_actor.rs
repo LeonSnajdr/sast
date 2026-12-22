@@ -15,11 +15,17 @@ use uuid::Uuid;
 /// Time to react to ctrl+c before the shell is killed
 const FORCE_KILL_DELAY: Duration = Duration::from_millis(500);
 
-/// A killed shell that takes longer is treated as exited
+/// Time for a killed shell and its processes to exit, more is not waited for
 const KILL_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// Background processes can keep the output open after the shell exited
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
+
+/// The shell is paused while a subscriber lags behind by more than this many UTF-16 units
+const OUTPUT_PAUSE_LEN: usize = 2 * 1024 * 1024;
+
+/// The shell continues below this, has to be larger than what the frontend acknowledges at once
+const OUTPUT_RESUME_LEN: usize = 512 * 1024;
 
 /// Returns false once the subscriber is gone
 pub type OutputSubscriber = Box<dyn Fn(&str) -> bool + Send>;
@@ -60,6 +66,11 @@ enum Message {
 	},
 	Detach {
 		subscriber_id: u32,
+	},
+	DetachAll,
+	AcknowledgeOutput {
+		subscriber_id: u32,
+		len: usize,
 	},
 	Output {
 		generation: ShellGeneration,
@@ -211,6 +222,14 @@ impl Terminal {
 		self.send(Message::Detach { subscriber_id }).await
 	}
 
+	pub async fn detach_all(&self) -> Result<()> {
+		self.send(Message::DetachAll).await
+	}
+
+	pub async fn acknowledge_output(&self, subscriber_id: u32, len: usize) -> Result<()> {
+		self.send(Message::AcknowledgeOutput { subscriber_id, len }).await
+	}
+
 	async fn send(&self, message: Message) -> Result<()> {
 		self.sender.send(message).await.map_err(|_| Error::NotExists)
 	}
@@ -226,10 +245,17 @@ fn default_name() -> String {
 	"Terminal".to_string()
 }
 
+struct Subscriber {
+	id: u32,
+	send: OutputSubscriber,
+	/// UTF-16 units that were sent but not processed yet
+	pending_len: usize,
+}
+
 struct RunningShell {
 	generation: ShellGeneration,
-	/// Dropped as soon as the shell exited
-	process: Option<ShellProcess>,
+	process: ShellProcess,
+	output_paused: bool,
 	force_kill: bool,
 	exit_reason: Option<ShellKillReason>,
 	output_ended: bool,
@@ -245,7 +271,7 @@ struct Actor {
 	history_persistence: TerminalHistoryPersistence,
 	output: OutputBuffer,
 	size: ShellSizeContract,
-	subscribers: Vec<(u32, OutputSubscriber)>,
+	subscribers: Vec<Subscriber>,
 	generation: ShellGeneration,
 	shell: Option<RunningShell>,
 	/// Started once the running shell is gone
@@ -342,8 +368,8 @@ impl Actor {
 				}));
 			}
 			Message::Write(data) => {
-				if let Some(process) = self.process() {
-					process.write(data.into_bytes());
+				if let Some(shell) = &self.shell {
+					shell.process.write(data.into_bytes());
 				}
 			}
 			Message::Resize(size) => {
@@ -351,8 +377,8 @@ impl Actor {
 					return Flow::Continue;
 				}
 
-				if let Some(process) = self.process() {
-					process.resize(&size);
+				if let Some(shell) = &self.shell {
+					shell.process.resize(&size);
 				}
 
 				self.output.push_resize(size.clone());
@@ -370,10 +396,28 @@ impl Actor {
 				};
 
 				if reply.send(open_model).is_ok() {
-					self.subscribers.push((subscriber_id, subscriber));
+					self.subscribers.push(Subscriber {
+						id: subscriber_id,
+						send: subscriber,
+						pending_len: 0,
+					});
 				}
 			}
-			Message::Detach { subscriber_id } => self.subscribers.retain(|(id, _)| *id != subscriber_id),
+			Message::Detach { subscriber_id } => {
+				self.subscribers.retain(|subscriber| subscriber.id != subscriber_id);
+				self.update_output_paused();
+			}
+			Message::DetachAll => {
+				self.subscribers.clear();
+				self.update_output_paused();
+			}
+			Message::AcknowledgeOutput { subscriber_id, len } => {
+				if let Some(subscriber) = self.subscribers.iter_mut().find(|subscriber| subscriber.id == subscriber_id) {
+					subscriber.pending_len = subscriber.pending_len.saturating_sub(len);
+				}
+
+				self.update_output_paused();
+			}
 			Message::Output { generation, text } => {
 				if self.shell_of(generation).is_some() {
 					self.push_output(&text);
@@ -390,12 +434,13 @@ impl Actor {
 			}
 			Message::Exited { generation, exit } => return self.exited(generation, exit).await,
 			Message::ForceKill { generation } => {
-				if let Some(process) = self.shell_of(generation).and_then(|shell| shell.process.as_mut()) {
-					process.kill();
+				if let Some(shell) = self.shell_of(generation).filter(|shell| shell.exit_reason.is_none()) {
+					shell.process.kill();
 				}
 			}
 			Message::KillTimeout { generation } => {
-				if self.shell_of(generation).is_some_and(|shell| shell.exit_reason.is_none()) {
+				if let Some(shell) = self.shell_of(generation).filter(|shell| shell.exit_reason.is_none()) {
+					shell.process.kill_forcefully();
 					log::warn!("Terminal {} shell did not exit after it was killed", self.id);
 
 					let exit = ShellExit {
@@ -408,7 +453,11 @@ impl Actor {
 				}
 			}
 			Message::DrainTimeout { generation } => {
-				if self.shell_of(generation).is_some() {
+				if let Some(shell) = self.shell_of(generation) {
+					if shell.kill_reason.is_some() {
+						shell.process.kill_forcefully();
+					}
+
 					return self.shell_gone().await;
 				}
 			}
@@ -463,13 +512,15 @@ impl Actor {
 
 				self.shell = Some(RunningShell {
 					generation,
-					process: Some(process),
+					process,
+					output_paused: false,
 					force_kill,
 					exit_reason: None,
 					output_ended: false,
 					kill_reason: None,
 					kill_replies: Vec::new(),
 				});
+				self.update_output_paused();
 				self.set_status(TerminalShellStatus::Running);
 
 				(Flow::Continue, Ok(()))
@@ -508,17 +559,20 @@ impl Actor {
 		shell.kill_reason = Some(reason);
 		let generation = shell.generation;
 
-		let Some(process) = shell.process.as_mut() else {
+		// The rest of the output is read without waiting for the subscribers
+		shell.process.set_output_paused(false);
+
+		if shell.exit_reason.is_some() {
 			return;
-		};
+		}
 
 		if shell.force_kill {
 			// ctrl+c lets the running command clean up
-			process.write(vec![3]);
+			shell.process.write(vec![3]);
 			self.send_later(FORCE_KILL_DELAY, Message::ForceKill { generation });
 			self.send_later(FORCE_KILL_DELAY + KILL_TIMEOUT, Message::KillTimeout { generation });
 		} else {
-			process.kill();
+			shell.process.kill();
 			self.send_later(KILL_TIMEOUT, Message::KillTimeout { generation });
 		}
 	}
@@ -536,13 +590,34 @@ impl Actor {
 		self.shell.as_mut().filter(|shell| shell.generation == generation)
 	}
 
-	fn process(&self) -> Option<&ShellProcess> {
-		self.shell.as_ref()?.process.as_ref()
+	fn push_output(&mut self, text: &str) {
+		let len = text.encode_utf16().count();
+
+		self.subscribers.retain_mut(|subscriber| {
+			subscriber.pending_len += len;
+			(subscriber.send)(text)
+		});
+		self.output.push_data(text);
+		self.update_output_paused();
 	}
 
-	fn push_output(&mut self, text: &str) {
-		self.subscribers.retain(|(_, subscriber)| subscriber(text));
-		self.output.push_data(text);
+	/// Slows the shell down to what the subscribers can process
+	fn update_output_paused(&mut self) {
+		let Some(shell) = self.shell.as_mut() else {
+			return;
+		};
+
+		if shell.kill_reason.is_some() || shell.exit_reason.is_some() {
+			return;
+		}
+
+		let limit = if shell.output_paused { OUTPUT_RESUME_LEN } else { OUTPUT_PAUSE_LEN };
+		let paused = self.subscribers.iter().any(|subscriber| subscriber.pending_len > limit);
+
+		if paused != shell.output_paused {
+			shell.output_paused = paused;
+			shell.process.set_output_paused(paused);
+		}
 	}
 
 	/// ConPTY starts drawing at the top left, that would overwrite the output of the previous shell
@@ -573,15 +648,20 @@ impl Actor {
 		shell.exit_reason = Some(reason);
 		let output_ended = shell.output_ended;
 
-		// Closing the pseudo terminal flushes the remaining output and can block
-		let process = shell.process.take();
-		tokio::task::spawn_blocking(move || drop(process));
+		let drain_timeout = match shell.kill_reason {
+			// A restart must not overlap with the killed processes, they hold ports and files
+			Some(_) => KILL_TIMEOUT,
+			None => DRAIN_TIMEOUT,
+		};
+
+		shell.process.set_output_paused(false);
+		shell.process.close_pty();
 
 		if output_ended {
 			return self.shell_gone().await;
 		}
 
-		self.send_later(DRAIN_TIMEOUT, Message::DrainTimeout { generation });
+		self.send_later(drain_timeout, Message::DrainTimeout { generation });
 
 		Flow::Continue
 	}
@@ -820,6 +900,78 @@ mod tests {
 
 		assert!(matches!(replaced.unwrap(), ShellKillReason::Restart));
 		assert!(matches!(latest.unwrap(), ShellKillReason::Error { code: 3, .. }));
+
+		terminal.close().await.unwrap();
+	}
+
+	#[cfg(windows)]
+	const STUBBORN_COMMAND: &str = "$p = Start-Process ping '-t','127.0.0.1' -NoNewWindow -PassThru; \"pid=$($p.Id);\"; Wait-Process $p.Id";
+	#[cfg(unix)]
+	const STUBBORN_COMMAND: &str = "sh -c 'trap \"\" HUP INT TERM; echo \"pid=$$;\"; while :; do sleep 1; done'; true";
+
+	#[cfg(windows)]
+	const FLOOD_COMMAND: &str = "$line = 'x' * 1000; foreach ($i in 1..6000) { [Console]::WriteLine($line) }";
+	#[cfg(unix)]
+	const FLOOD_COMMAND: &str = "yes xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx | head -c 6000000";
+
+	fn is_process_alive(pid: &str) -> bool {
+		#[cfg(windows)]
+		let output = std::process::Command::new("tasklist")
+			.args(["/NH", "/FI", &format!("PID eq {pid}")])
+			.output()
+			.unwrap();
+		#[cfg(unix)]
+		let output = std::process::Command::new("ps").args(["-o", "pid=", "-p", pid]).output().unwrap();
+
+		String::from_utf8_lossy(&output.stdout).contains(pid)
+	}
+
+	#[tokio::test]
+	async fn kills_the_processes_of_the_shell() {
+		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
+		let live_output = Arc::new(Mutex::new(String::new()));
+		terminal.attach(1, collect_output(&live_output)).await.unwrap();
+		terminal.start(spawn_contract(STUBBORN_COMMAND, false)).await.unwrap();
+
+		let pid = loop {
+			let output = live_output.lock().unwrap().clone();
+
+			if let Some((pid, _)) = output.split_once("pid=").and_then(|(_, rest)| rest.split_once(';')) {
+				break pid.to_string();
+			}
+
+			tokio::time::sleep(Duration::from_millis(50)).await;
+		};
+		assert!(is_process_alive(&pid));
+
+		terminal.kill(ShellKillReason::Restart).await.unwrap();
+
+		assert!(!is_process_alive(&pid));
+
+		terminal.close().await.unwrap();
+	}
+
+	#[tokio::test]
+	async fn pauses_the_shell_until_the_output_is_acknowledged() {
+		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
+		let live_output = Arc::new(Mutex::new(String::new()));
+		terminal.attach(1, collect_output(&live_output)).await.unwrap();
+
+		let mut run = tokio::spawn({
+			let terminal = terminal.clone();
+			async move { terminal.run(spawn_contract(FLOOD_COMMAND, false)).await.unwrap() }
+		});
+
+		assert!(tokio::time::timeout(Duration::from_secs(5), &mut run).await.is_err());
+		let paused_len = live_output.lock().unwrap().len();
+		assert!(paused_len > OUTPUT_PAUSE_LEN && paused_len < 2 * OUTPUT_PAUSE_LEN, "{paused_len}");
+
+		tokio::time::sleep(Duration::from_millis(500)).await;
+		assert_eq!(live_output.lock().unwrap().len(), paused_len);
+
+		// Without a subscriber nothing has to be acknowledged
+		terminal.detach(1).await.unwrap();
+		assert!(matches!(run.await.unwrap(), ShellKillReason::Success));
 
 		terminal.close().await.unwrap();
 	}

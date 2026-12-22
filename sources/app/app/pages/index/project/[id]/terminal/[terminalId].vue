@@ -31,6 +31,8 @@ import { Channel } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { platform } from "@tauri-apps/plugin-os";
 
+const ACKNOWLEDGE_LENGTH = 128 * 1024;
+
 const route = useRoute("index-project-id-terminal-terminalId");
 const terminalId = route.params.terminalId;
 
@@ -80,9 +82,22 @@ onMounted(async () => {
         if (pendingOutput) {
             pendingOutput.push(data);
         } else {
-            terminal.write(data);
+            writeOutput(data);
         }
     });
+
+    // The backend pauses the shell if too much output is not acknowledged
+    let unacknowledgedLength = 0;
+    const writeOutput = (data: string) => {
+        terminal.write(data, () => {
+            unacknowledgedLength += data.length;
+
+            if (isUnmounted || unacknowledgedLength < ACKNOWLEDGE_LENGTH) return;
+
+            commands.terminalAcknowledgeOutput(terminalId, output.id, unacknowledgedLength);
+            unacknowledgedLength = 0;
+        });
+    };
 
     const openResult = await commands.terminalAttach(terminalId, output);
 
@@ -180,7 +195,7 @@ onMounted(async () => {
     });
 
     for (const data of pendingOutput) {
-        terminal.write(data);
+        writeOutput(data);
     }
     pendingOutput = undefined;
 
