@@ -5,7 +5,7 @@
                 <VIcon icon="mdi-chevron-down" size="small" />
                 <ProjectMenuSelect />
             </VIconBtn>
-            <VTabs color="text" centerActive showArrows>
+            <VTabs color="on-surface" centerActive showArrows>
                 <VTab
                     v-for="project in allProjects"
                     :key="project.id"
@@ -13,7 +13,7 @@
                     class="border-b border-opacity-0"
                     density="compact"
                     height="34"
-                    selectedClass="border-text border-opacity-100"
+                    selectedClass="border-opacity-100"
                 >
                     <template v-if="project.favorite" #prepend>
                         <VIcon class="opacity-100" color="warning" icon="mdi-star" size="small" style="margin-top: 2px; margin-right: -2px" />

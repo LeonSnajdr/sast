@@ -10,7 +10,6 @@ export default defineNuxtConfig({
         server: {
             strictPort: true
         },
-        // Overlays inside dialogs stack correctly in dev mode only if Vite bundles them together
         // https://vuetifyjs.com/en/getting-started/upgrade-guide/#vite-overlay-z-index-in-dev-mode
         optimizeDeps: {
             include: [

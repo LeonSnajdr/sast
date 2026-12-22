@@ -1,15 +1,5 @@
 @forward "settings";
 @forward "scroll";
-@forward "transitions";
-@forward "links";
-@forward "tooltip";
 
-@forward "v-chip";
 @forward "v-field";
 @forward "v-input";
-@forward "vuetify-legacy";
-
-html {
-    // Only show main scrollbar if the page is scrollable
-    overflow-y: auto !important;
-}

@@ -98,7 +98,6 @@ onMounted(async () => {
     const openContract = openResult.data;
     columnsResizable = openContract.columnsResizable;
 
-    // Vuetify 4 types theme colors as string | number | color object, the terminal colors in vuetify.config.ts are hex strings
     const terminalColors = theme.current.value.colors as Readonly<Record<string, string>>;
 
     terminal = new Terminal({

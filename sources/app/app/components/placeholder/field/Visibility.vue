@@ -10,7 +10,6 @@
 
 <script setup lang="ts">
 const visibility = defineModel<PlaceholderVisibility>({ required: true });
-// Optional in create contracts, the field only writes it
 const projectId = defineModel<string | null | undefined>("projectId");
 
 const { t } = useI18n();

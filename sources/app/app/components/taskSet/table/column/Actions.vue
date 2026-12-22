@@ -3,18 +3,18 @@
         <div>
             <VIconBtn @click="start()" :disabled="!isStartable" :loading="isStarting" color="success" icon="mdi-play" />
             <VTooltip :disabled="isStartable || isStarting" activator="parent">
-                <p>{{ $t("taskSet.action.start.disabled") }}</p>
-                <p v-if="!hasTasks">- {{ $t("taskSet.action.start.disabled.hasTasks") }}</p>
-                <p v-if="hasRunningTerminal">- {{ $t("taskSet.action.start.disabled.hasRunningTerminal") }}</p>
-                <p v-if="hasRunningTaskSetSession">- {{ $t("taskSet.action.start.disabled.hasRunningTaskSetSession") }}</p>
+                <div>{{ $t("taskSet.action.start.disabled") }}</div>
+                <div v-if="!hasTasks">- {{ $t("taskSet.action.start.disabled.hasTasks") }}</div>
+                <div v-if="hasRunningTerminal">- {{ $t("taskSet.action.start.disabled.hasRunningTerminal") }}</div>
+                <div v-if="hasRunningTaskSetSession">- {{ $t("taskSet.action.start.disabled.hasRunningTaskSetSession") }}</div>
             </VTooltip>
         </div>
         <div>
             <VTooltip :disabled="isRestartable || isRestarting" activator="parent">
-                <p>{{ $t("taskSet.action.restart.disabled") }}</p>
-                <p v-if="isStarting || isStopping">- {{ $t("taskSet.action.restart.disabled.otherAction") }}</p>
-                <p v-if="!hasRunningTerminal">- {{ $t("taskSet.action.restart.disabled.hasNoRunningTerminal") }}</p>
-                <p v-if="hasRunningTaskSetSession">- {{ $t("taskSet.action.start.disabled.hasRunningTaskSetSession") }}</p>
+                <div>{{ $t("taskSet.action.restart.disabled") }}</div>
+                <div v-if="isStarting || isStopping">- {{ $t("taskSet.action.restart.disabled.otherAction") }}</div>
+                <div v-if="!hasRunningTerminal">- {{ $t("taskSet.action.restart.disabled.hasNoRunningTerminal") }}</div>
+                <div v-if="hasRunningTaskSetSession">- {{ $t("taskSet.action.start.disabled.hasRunningTaskSetSession") }}</div>
             </VTooltip>
             <VIconBtn @click="!hasFailedSession && restart()" :disabled="!isRestartable" :loading="isRestarting" color="info">
                 <VIcon icon="mdi-restart" />
