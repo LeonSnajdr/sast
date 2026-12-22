@@ -95,7 +95,14 @@ pub fn run() {
 		.export(specta_typescript::Typescript::default(), BINDINGS_PATH)
 		.expect("Failed to export typescript bindings");
 
-	tauri::Builder::default()
+	let app_builder = tauri::Builder::default();
+
+	#[cfg(not(debug_assertions))]
+	let app_builder = app_builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+		let _ = app.get_webview_window("main").expect("no main window").set_focus();
+	}));
+
+	app_builder
 		.plugin(
 			tauri_plugin_log::Builder::new()
 				.clear_targets()
@@ -108,9 +115,6 @@ pub fn run() {
 				.build(),
 		)
 		.plugin(tauri_plugin_updater::Builder::new().build())
-		.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-			let _ = app.get_webview_window("main").expect("no main window").set_focus();
-		}))
 		.plugin(tauri_plugin_process::init())
 		.plugin(tauri_plugin_opener::init())
 		.plugin(tauri_plugin_os::init())
