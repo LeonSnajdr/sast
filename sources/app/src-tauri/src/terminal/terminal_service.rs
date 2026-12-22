@@ -20,7 +20,7 @@ pub async fn create(create_contract: TerminalCreateContract, spawn_contract: Opt
 	Ok(terminal.id)
 }
 
-/// Waits until the shell exits, returns whether it did not fail
+/// Returns whether the shell succeeded
 pub async fn create_blocking(create_contract: TerminalCreateContract, spawn_contract: ShellSpawnContract) -> Result<bool> {
 	let terminal = Terminal::create(create_contract).await?;
 
@@ -42,9 +42,10 @@ pub async fn detach(id: Uuid, subscriber_id: u32) -> Result<()> {
 }
 
 pub async fn close(id: Uuid) -> Result<()> {
-	let terminal = terminal_repository::get_one(&id).await?;
-
-	terminal.close().await
+	match terminal_repository::get_one(&id).await {
+		Ok(terminal) => terminal.close().await,
+		Err(_) => Ok(()),
+	}
 }
 
 pub async fn shell_write(id: Uuid, data: String) -> Result<()> {
@@ -67,15 +68,16 @@ pub async fn close_first(filter: &TerminalFilter) -> Result<()> {
 	Ok(())
 }
 
-pub async fn close_many(filter: &TerminalFilter) -> Result<()> {
+/// Closes the terminals that were scheduled for a restart but not restarted
+pub async fn close_restarting(filter: &TerminalFilter) -> Result<()> {
 	for terminal in terminal_repository::get_many(filter).await {
-		terminal.close().await?;
+		terminal.close_restarting().await?;
 	}
 
 	Ok(())
 }
 
-/// Kills the shells and marks the terminals as restarting, the ones that are not restarted can be closed afterwards
+/// Kills the shells and marks the terminals as restarting
 pub async fn restart_schedule(filter: &TerminalFilter) -> Result<()> {
 	for terminal in terminal_repository::get_many(filter).await {
 		terminal.kill(ShellKillReason::Restart).await?;
@@ -85,32 +87,23 @@ pub async fn restart_schedule(filter: &TerminalFilter) -> Result<()> {
 }
 
 pub async fn restart_first_blocking(filter: &TerminalFilter, restart_contract: TerminalRestartContract, spawn_contract: ShellSpawnContract) -> Result<bool> {
-	let Some(terminal) = terminal_repository::get_first(filter).await else {
-		return Ok(true);
-	};
+	let terminal = terminal_repository::get_first(filter).await.ok_or(Error::NotExists)?;
 
 	terminal.update(restart_contract).await?;
 	start_blocking(&terminal, spawn_contract).await
 }
 
 pub async fn restart_first(filter: &TerminalFilter, restart_contract: TerminalRestartContract, spawn_contract: ShellSpawnContract) -> Result<()> {
-	if let Some(terminal) = terminal_repository::get_first(filter).await {
-		terminal.update(restart_contract).await?;
-		terminal.start(spawn_contract).await?;
-	}
+	let terminal = terminal_repository::get_first(filter).await.ok_or(Error::NotExists)?;
 
-	Ok(())
+	terminal.update(restart_contract).await?;
+	terminal.start(spawn_contract).await
 }
 
 async fn start_blocking(terminal: &Terminal, spawn_contract: ShellSpawnContract) -> Result<bool> {
-	// The terminal can be closed before its shell started
-	let reason = terminal.run(spawn_contract).await.unwrap_or(ShellKillReason::Manually);
+	let reason = terminal.run(spawn_contract).await?;
 
-	Ok(!matches!(reason, ShellKillReason::Error { .. } | ShellKillReason::Manually))
-}
-
-pub async fn get_is_existing(filter: &TerminalFilter) -> bool {
-	terminal_repository::get_first(filter).await.is_some()
+	Ok(matches!(reason, ShellKillReason::Success))
 }
 
 pub async fn get_one_info(id: &Uuid) -> Result<TerminalInfoContract> {

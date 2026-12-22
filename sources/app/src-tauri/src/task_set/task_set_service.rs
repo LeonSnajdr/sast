@@ -6,7 +6,6 @@ use crate::task_set::task::{task_set_task_repository, task_set_task_service};
 use crate::task_set::task_set_contracts::{TaskSetContract, TaskSetCreateContract, TaskSetInfoContract, TaskSetUpdateContract};
 use crate::task_set::task_set_models::{TaskSetModel, TaskSetUpdateModel};
 use crate::task_set::task_set_repository;
-use crate::terminal::terminal_enums::TerminalShellStatus;
 use crate::terminal::terminal_filters::TerminalFilter;
 use crate::terminal::terminal_service;
 use chrono::Utc;
@@ -84,7 +83,7 @@ pub async fn start_one(app_handle: AppHandle, project_id: Uuid, task_set_id: Uui
 	for task_set_task_info in task_set_task_infos {
 		task_set_session_service::start_task(&app_handle, &session_id, &task_set_task_info.task_id).await?;
 
-		let successful = start_task_set_task(&project_id, &task_set_task_info).await?;
+		let successful = is_successful(start_task_set_task(&project_id, &task_set_task_info).await);
 
 		if !successful {
 			task_set_session_service::finish_task(&app_handle, &session_id, &task_set_task_info.task_id, TaskSetSessionTaskStatus::Failed).await?;
@@ -148,13 +147,12 @@ async fn restart_tasks(app_handle: &AppHandle, project_id: &Uuid, session_id: &U
 			..TerminalFilter::default()
 		};
 
-		let is_terminal_existing = terminal_service::get_is_existing(&task_filter).await;
-
-		let successful = if is_terminal_existing {
-			restart_task_set_task(&task_filter, task_set_task_info).await?
-		} else {
-			start_task_set_task(project_id, task_set_task_info).await?
+		let result = match restart_task_set_task(&task_filter, task_set_task_info).await {
+			Err(Error::NotExists) => start_task_set_task(project_id, task_set_task_info).await,
+			result => result,
 		};
+
+		let successful = is_successful(result);
 
 		if !successful {
 			task_set_session_service::finish_task(app_handle, session_id, &task_set_task_info.task_id, TaskSetSessionTaskStatus::Failed).await?;
@@ -164,15 +162,18 @@ async fn restart_tasks(app_handle: &AppHandle, project_id: &Uuid, session_id: &U
 		task_set_session_service::finish_task(app_handle, session_id, &task_set_task_info.task_id, TaskSetSessionTaskStatus::Completed).await?;
 	}
 
-	let restarting_filter = TerminalFilter {
-		shell_status: Some(vec![TerminalShellStatus::Restarting]),
-		..filter
-	};
-
-	terminal_service::close_many(&restarting_filter).await?;
+	terminal_service::close_restarting(&filter).await?;
 	task_set_session_service::finish(app_handle, session_id).await?;
 
 	Ok(())
+}
+
+/// An error fails its task, so the session always gets finished
+fn is_successful(result: Result<bool>) -> bool {
+	result.unwrap_or_else(|error| {
+		log::error!("Task of a task set failed: {error:?}");
+		false
+	})
 }
 
 async fn start_task_set_task(project_id: &Uuid, task_set_task_info: &TaskSetTaskInfoModel) -> Result<bool> {

@@ -5,7 +5,7 @@ pub mod shell_enums;
 
 use crate::terminal::shell::shell_contracts::{ShellSizeContract, ShellSpawnContract};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, NativePtySystem, PtySize, PtySystem};
-use std::io::{Read, Write};
+use std::io::{ErrorKind, Read, Write};
 use std::sync::mpsc;
 
 const READ_BUFFER_LEN: usize = 64 * 1024;
@@ -17,7 +17,7 @@ pub struct ShellExit {
 	pub message: String,
 }
 
-/// A shell running in a pseudo terminal. Dropping it closes the pseudo terminal, which can block on Windows.
+/// Dropping it can block on Windows
 pub struct ShellProcess {
 	master: Box<dyn MasterPty + Send>,
 	writer: mpsc::Sender<Vec<u8>>,
@@ -26,17 +26,20 @@ pub struct ShellProcess {
 }
 
 impl ShellProcess {
-	/// Blocks until the shell is started, which can take a moment on Windows.
-	/// `on_output` and `on_exit` are called from background threads, the output can still arrive after the exit.
+	/// Blocks. The callbacks run on background threads in no fixed order.
 	pub fn spawn(
 		spawn_contract: &ShellSpawnContract,
 		size: &ShellSizeContract,
 		mut on_output: impl FnMut(String) + Send + 'static,
+		on_output_end: impl FnOnce() + Send + 'static,
 		on_exit: impl FnOnce(ShellExit) + Send + 'static,
 	) -> Result<Self, String> {
 		let pair = NativePtySystem::default()
 			.openpty(Self::pty_size(size))
 			.map_err(|error| format!("Failed to open a pseudo terminal: {error:#}"))?;
+
+		let mut reader = pair.master.try_clone_reader().map_err(|error| format!("Failed to read the shell: {error:#}"))?;
+		let mut writer = pair.master.take_writer().map_err(|error| format!("Failed to write to the shell: {error:#}"))?;
 
 		let mut child = pair
 			.slave
@@ -46,12 +49,9 @@ impl ShellProcess {
 
 		drop(pair.slave);
 
-		let mut reader = pair.master.try_clone_reader().map_err(|error| format!("Failed to read the shell: {error:#}"))?;
-		let mut writer = pair.master.take_writer().map_err(|error| format!("Failed to write to the shell: {error:#}"))?;
-
 		let (writer_sender, writer_receiver) = mpsc::channel::<Vec<u8>>();
 
-		// Writing blocks while the shell does not read, so it gets its own thread
+		// Blocks while the shell does not read
 		std::thread::spawn(move || {
 			for bytes in writer_receiver {
 				if let Err(error) = writer.write_all(&bytes).and_then(|_| writer.flush()) {
@@ -64,14 +64,23 @@ impl ShellProcess {
 		#[cfg(target_os = "windows")]
 		let reply_sender = writer_sender.clone();
 
-		// Ends once the pseudo terminal is closed
 		std::thread::spawn(move || {
 			let mut buffer = vec![0u8; READ_BUFFER_LEN];
 			let mut incomplete_output = Vec::new();
 			#[cfg(target_os = "windows")]
 			let mut startup_queries = shell_conpty::ConptyStartupQueries::new();
 
-			while let Ok(len @ 1..) = reader.read(&mut buffer) {
+			loop {
+				let len = match reader.read(&mut buffer) {
+					Ok(0) => break,
+					Ok(len) => len,
+					Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+					Err(error) => {
+						log::warn!("Shell reading failed: {error}");
+						break;
+					}
+				};
+
 				incomplete_output.extend_from_slice(&buffer[..len]);
 
 				#[allow(unused_mut)]
@@ -86,6 +95,12 @@ impl ShellProcess {
 					on_output(output);
 				}
 			}
+
+			if !incomplete_output.is_empty() {
+				on_output(String::from_utf8_lossy(&incomplete_output).to_string());
+			}
+
+			on_output_end();
 		});
 
 		std::thread::spawn(move || {
@@ -194,10 +209,7 @@ impl ShellProcess {
 		cmd
 	}
 
-	/*	NOTE: The ConPTY built into Windows cannot change the column count, it rewraps its own copy of the screen
-		and gets out of sync with xterm.js, which duplicates or drops lines. Without the shipped ConPTY the columns
-		stay fixed and only the rows follow the window size.
-	*/
+	/// Not with the built-in ConPTY, see conpty/README.md
 	pub fn columns_resizable() -> bool {
 		#[cfg(target_os = "windows")]
 		return shell_conpty::is_shipped_conpty_available();
@@ -206,14 +218,14 @@ impl ShellProcess {
 		return true;
 	}
 
-	/// The output is read in chunks that can end in the middle of a character, its bytes stay behind for the next chunk
+	/// Leaves the bytes of a character that is cut off at the end for the next chunk
 	fn take_complete_text(bytes: &mut Vec<u8>) -> String {
-		let complete_len = match std::str::from_utf8(bytes) {
-			Err(error) if error.error_len().is_none() => error.valid_up_to(),
-			_ => bytes.len(),
+		let incomplete_len = match bytes.utf8_chunks().last() {
+			Some(chunk) if std::str::from_utf8(chunk.invalid()).is_err_and(|error| error.error_len().is_none()) => chunk.invalid().len(),
+			_ => 0,
 		};
 
-		let rest = bytes.split_off(complete_len);
+		let rest = bytes.split_off(bytes.len() - incomplete_len);
 		let text = String::from_utf8_lossy(bytes).to_string();
 		*bytes = rest;
 
@@ -237,5 +249,16 @@ mod tests {
 
 		assert_eq!(ShellProcess::take_complete_text(&mut bytes), "ä");
 		assert!(bytes.is_empty());
+	}
+
+	#[test]
+	fn keeps_incomplete_characters_after_invalid_bytes() {
+		let mut bytes = vec![0xff, 0xe2, 0x82];
+
+		assert_eq!(ShellProcess::take_complete_text(&mut bytes), "\u{fffd}");
+
+		bytes.push(0xac);
+
+		assert_eq!(ShellProcess::take_complete_text(&mut bytes), "€");
 	}
 }

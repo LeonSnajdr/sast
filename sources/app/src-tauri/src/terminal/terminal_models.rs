@@ -6,7 +6,6 @@ use uuid::Uuid;
 pub struct TerminalOpenModel {
 	pub history: Vec<TerminalOutputSegment>,
 	pub history_size: ShellSizeContract,
-	pub shell_size: ShellSizeContract,
 	pub columns_resizable: bool,
 }
 

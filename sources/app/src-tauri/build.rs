@@ -4,10 +4,7 @@ fn main() {
 	tauri_build::build()
 }
 
-/*	NOTE: The ConPTY built into Windows gets out of sync with xterm.js when the column count changes.
-	A newer ConPTY from the Windows Terminal project is shipped next to the app executable instead,
-	portable-pty prefers it over the built-in one. See conpty/README.md.
-*/
+/// Downloads the ConPTY that is shipped with the app, see conpty/README.md
 mod conpty {
 	use sha2::{Digest, Sha256};
 	use std::path::{Path, PathBuf};
@@ -37,7 +34,6 @@ mod conpty {
 		exe_sha256: "c04334f450b5731930b63a28ac4da8a058367242dbcf2fb9b323ea25e5a23252",
 	};
 
-	/// Places conpty.dll and OpenConsole.exe in conpty/, where tauri.windows.conf.json bundles them from
 	pub fn install() {
 		if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
 			return;
@@ -73,7 +69,7 @@ mod conpty {
 
 		std::fs::create_dir_all(&extract_dir).unwrap();
 
-		// A nupkg is a zip file, the tar of Windows extracts zip files
+		// A nupkg is a zip file
 		run(Command::new(system32.join("tar.exe"))
 			.arg("-xf")
 			.arg(&nupkg_path)

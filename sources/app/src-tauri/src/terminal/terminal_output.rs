@@ -3,20 +3,19 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::VecDeque;
 
-/// Output kept per terminal, roughly what xterm.js holds with its scrollback of 30000 lines
+/// Roughly the 30000 lines of scrollback in xterm.js
 pub const OUTPUT_BUFFER_MAX_LEN: usize = 4 * 1024 * 1024;
 
-/// Small chunks are merged up to this size, the oldest segment is dropped as a whole when the buffer is full
+/// Small chunks are merged up to this size
 const SEGMENT_MAX_LEN: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Type, Serialize, Deserialize)]
 pub enum TerminalOutputSegment {
 	Data(String),
-	/// The terminal was resized at this point, replaying it lets xterm.js reflow the output like it did live
 	Resize(ShellSizeContract),
 }
 
-/// The raw shell output of a terminal, replayed into xterm.js whenever the terminal is opened
+/// Raw shell output, replayed when the terminal is opened
 pub struct OutputBuffer {
 	segments: VecDeque<TerminalOutputSegment>,
 	start_size: ShellSizeContract,
@@ -79,17 +78,27 @@ impl OutputBuffer {
 			}
 		}
 
-		while let Some(TerminalOutputSegment::Resize(size)) = self.segments.front() {
-			self.start_size = size.clone();
-			self.segments.pop_front();
-		}
+		self.apply_leading_resizes();
 
-		// The cut can end inside an escape sequence, the replay starts at the next line to not show its rest as text
+		// The cut can be inside an escape sequence, so start at the next line
 		if let Some(TerminalOutputSegment::Data(text)) = self.segments.front_mut() {
 			if let Some(line_end) = text.find('\n') {
 				self.len -= line_end + 1;
 				text.drain(..=line_end);
 			}
+
+			if text.is_empty() {
+				self.segments.pop_front();
+			}
+		}
+
+		self.apply_leading_resizes();
+	}
+
+	fn apply_leading_resizes(&mut self) {
+		while let Some(TerminalOutputSegment::Resize(size)) = self.segments.front() {
+			self.start_size = size.clone();
+			self.segments.pop_front();
 		}
 	}
 }
@@ -142,5 +151,18 @@ mod tests {
 		assert_eq!(buffer.start_size(), &size(100));
 		assert_eq!(buffer.segments(), vec![data("line")]);
 		assert_eq!(buffer.len, 4);
+	}
+
+	#[test]
+	fn drops_a_segment_that_is_empty_after_the_cut() {
+		let mut buffer = OutputBuffer::new(size(80), SEGMENT_MAX_LEN + 10);
+
+		buffer.push_data(&"x".repeat(SEGMENT_MAX_LEN));
+		buffer.push_resize(size(90));
+		buffer.push_data("rest of line\n");
+		buffer.push_resize(size(100));
+
+		assert_eq!(buffer.start_size(), &size(100));
+		assert!(buffer.segments().is_empty());
 	}
 }

@@ -32,6 +32,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { platform } from "@tauri-apps/plugin-os";
 
 const route = useRoute("index-project-id-terminal-terminalId");
+const terminalId = route.params.terminalId;
 
 const theme = useTheme();
 const notify = useNotify();
@@ -52,17 +53,15 @@ const searchOpen = ref(false);
 const searchQuery = ref("");
 
 let isHistoryBeingRestored = true;
-// Without the shipped ConPTY on Windows the backend keeps the column count, only the rows follow the window size
 let columnsResizable = true;
+let isTerminalReady = false;
 
-// The page can be left while it is still mounting, everything set up after that is disposed right away
+// The page can be left while it is still mounting
 let isUnmounted = false;
 const disposers: (() => void)[] = [];
 const onDispose = (dispose: () => void) => (isUnmounted ? dispose() : disposers.push(dispose));
 
 onMounted(async () => {
-    const terminalId = route.params.terminalId;
-
     onDispose(
         await events.terminalClosedEvent.listen((event) => {
             if (event.payload !== terminalId) return;
@@ -71,10 +70,11 @@ onMounted(async () => {
         })
     );
 
-    // Output can arrive before the history, it waits until the history is written
+    if (isUnmounted) return;
+
+    // Holds back output that arrives before the history is written
     let pendingOutput: string[] | undefined = [];
     const output = new Channel<string>((data) => {
-        // The backend can still send output until the detach arrived
         if (isUnmounted) return;
 
         if (pendingOutput) {
@@ -153,20 +153,21 @@ onMounted(async () => {
     });
 
     terminal.open(termElement.value!);
+    isTerminalReady = true;
 
     terminal.onData((data) => {
-        // The history contains queries the shell already got answered, answering them again would end up as input
+        // Queries in the history are already answered
         if (isHistoryBeingRestored) return;
 
         writeToTerminal(data);
     });
 
-    // The history is replayed with the sizes it was written with, so xterm.js wraps it like it did live
+    // Replayed with the original sizes, so xterm.js wraps it like it did live
     const historyRestored = new Promise<void>((resolve) => {
         for (const segment of openContract.history) {
             if (segment.Resize) {
                 const { cols, rows } = segment.Resize;
-                terminal.write("", () => terminal.resize(cols, rows));
+                terminal.write("", () => !isUnmounted && terminal.resize(cols, rows));
             } else {
                 terminal.write(segment.Data);
             }
@@ -183,14 +184,16 @@ onMounted(async () => {
     }
     pendingOutput = undefined;
 
-    terminal.focus();
-
-    // The size may only change once the history is restored completely
     await historyRestored;
 
     if (isUnmounted) return;
 
-    const resizeObserver = new ResizeObserver(lodDebounce(resizeTerminal, 100));
+    if (!searchOpen.value) terminal.focus();
+
+    const resizeDebounced = lodDebounce(resizeTerminal, 100);
+    onDispose(() => resizeDebounced.cancel());
+
+    const resizeObserver = new ResizeObserver(resizeDebounced);
     resizeObserver.observe(termElement.value!);
     onDispose(() => resizeObserver.disconnect());
 });
@@ -204,7 +207,7 @@ onBeforeUnmount(() => {
 });
 
 const writeToTerminal = async (data: string) => {
-    const writeResult = await commands.terminalShellWrite(route.params.terminalId, data);
+    const writeResult = await commands.terminalShellWrite(terminalId, data);
     if (writeResult.status === "error") {
         console.error("failed to write data");
     }
@@ -221,7 +224,7 @@ const resizeTerminal = async () => {
 
     terminal.resize(cols, dims.rows);
 
-    const resizeResult = await commands.terminalShellResize(route.params.terminalId, {
+    const resizeResult = await commands.terminalShellResize(terminalId, {
         cols: terminal.cols,
         rows: terminal.rows
     });
@@ -231,7 +234,7 @@ const resizeTerminal = async () => {
     }
 };
 
-useHotkey("cmd+shift+f", () => (searchOpen.value = true), { inputs: true });
+useHotkey("cmd+shift+f", () => (searchOpen.value = isTerminalReady), { inputs: true });
 
 const searchFindNext = () => {
     if (!searchQuery.value) return;

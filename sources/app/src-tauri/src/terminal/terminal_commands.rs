@@ -22,7 +22,6 @@ pub async fn terminal_get_many_info(filter: TerminalFilter) -> Result<Vec<Termin
 	terminal_service::get_many_info(&filter).await
 }
 
-/// Returns the output so far, everything after it is sent to the channel until the terminal is detached
 #[tauri::command]
 pub async fn terminal_attach(id: Uuid, output: Channel<String>) -> Result<TerminalOpenContract> {
 	let subscriber_id = output.id();

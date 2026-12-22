@@ -7,4 +7,5 @@ pub enum Error {
 	AlreadyExists,
 	NotExists,
 	HasUsages,
+	ShellStart(String),
 }

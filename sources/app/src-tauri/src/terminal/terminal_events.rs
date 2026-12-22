@@ -43,7 +43,6 @@ pub struct TerminalShellStatusChangedEventData {
 	pub status: TerminalShellStatus,
 }
 
-/// Changes of the terminals, independent of Tauri so other consumers than the frontend can follow them
 #[derive(Debug, Clone)]
 pub enum TerminalEvent {
 	Created(TerminalCreatedEventData),
@@ -63,7 +62,6 @@ pub fn subscribe() -> broadcast::Receiver<TerminalEvent> {
 	EVENTS.subscribe()
 }
 
-/// Emits the terminal events to the frontend
 pub fn forward_to_frontend(app_handle: AppHandle) {
 	let mut receiver = subscribe();
 

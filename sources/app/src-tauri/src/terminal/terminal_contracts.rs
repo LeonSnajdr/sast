@@ -21,10 +21,8 @@ pub struct TerminalCreateContract {
 #[derive(Debug, Type, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalOpenContract {
-	/// Replayed in order, starting with the history size
 	pub history: Vec<TerminalOutputSegment>,
 	pub history_size: ShellSizeContract,
-	pub shell_size: ShellSizeContract,
 	pub columns_resizable: bool,
 }
 

@@ -8,10 +8,10 @@ const CURSOR_POSITION_REPLY: &str = "\x1b[1;1R";
 const DEVICE_ATTRIBUTES_QUERY: &str = "\x1b[c";
 const DEVICE_ATTRIBUTES_REPLY: &str = "\x1b[?1;2c";
 
-/// An escape sequence that never ends is passed on once it is this long
+/// Longer unfinished escape sequences are passed on
 const MAX_PENDING_LEN: usize = 4096;
 
-/// Whether the ConPTY shipped next to the executable is used, the one built into Windows cannot change the columns
+/// portable-pty prefers the ConPTY next to the executable
 pub fn is_shipped_conpty_available() -> bool {
 	static AVAILABLE: OnceLock<bool> = OnceLock::new();
 
@@ -21,7 +21,7 @@ pub fn is_shipped_conpty_available() -> bool {
 			return false;
 		};
 
-		// conpty.dll falls back to the built-in console host without a warning if OpenConsole.exe is missing
+		// Without OpenConsole.exe conpty.dll silently uses the built-in console host
 		let missing: Vec<&str> = ["conpty.dll", "OpenConsole.exe"]
 			.into_iter()
 			.filter(|name| !exe_dir.join(name).is_file())
@@ -40,10 +40,7 @@ pub fn is_shipped_conpty_available() -> bool {
 	})
 }
 
-/*	NOTE: The first start of a freshly installed OpenConsole.exe can take up to 30 seconds on Windows, presumably
-	because it is scanned first. The console host is started once in the background when the app starts, so the
-	wait is over before the first terminal is opened.
-*/
+/// The first start of a freshly installed OpenConsole.exe can take up to 30 seconds
 pub fn warm_up() {
 	if !is_shipped_conpty_available() {
 		return;
@@ -61,7 +58,7 @@ fn start_console_host() -> Result<(), String> {
 	let pair = NativePtySystem::default().openpty(PtySize::default()).map_err(|error| error.to_string())?;
 
 	let mut cmd = CommandBuilder::new("cmd.exe");
-	cmd.args(["/c", "exit"]);
+	cmd.args(["/d", "/c", "exit"]);
 
 	let mut child = pair.slave.spawn_command(cmd).map_err(|error| error.to_string())?;
 	drop(pair.slave);
@@ -69,7 +66,6 @@ fn start_console_host() -> Result<(), String> {
 	let mut reader = pair.master.try_clone_reader().map_err(|error| error.to_string())?;
 	let mut writer = pair.master.take_writer().map_err(|error| error.to_string())?;
 
-	// The command does not start before the startup queries are answered, the reader ends once the pty is dropped
 	std::thread::spawn(move || {
 		let mut queries = ConptyStartupQueries::new();
 		let mut buffer = [0u8; 1024];
@@ -90,17 +86,10 @@ fn start_console_host() -> Result<(), String> {
 	Ok(())
 }
 
-/*	NOTE: ConPTY asks the terminal for the cursor position and the device attributes while it starts.
-	portable-pty creates the pseudo console with PSEUDOCONSOLE_INHERIT_CURSOR, so the shell does not start before
-	the cursor position is answered; without the device attributes the shipped ConPTY starts the shell one second late.
-	Shells are spawned without a frontend terminal attached, so nobody would answer. The queries are answered here
-	and removed from the output, otherwise the frontend terminal would answer them again when the history is restored.
-
-	The queries come before any text. Only escape sequences at the start of the output are looked at, the first
-	text ends the startup, later queries belong to the frontend terminal.
-*/
+/// Answers ConPTY's startup queries, the shell does not start before.
+/// They are removed from the output, so xterm.js does not answer again.
 pub struct ConptyStartupQueries {
-	/// The start of an escape sequence that was cut off at the end of the last output
+	/// A cut off escape sequence
 	pending: String,
 	cursor_position_answered: bool,
 	device_attributes_answered: bool,

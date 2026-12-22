@@ -18,7 +18,6 @@ export const commands = {
 	projectDeleteOne: (id: string, options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("project_delete_one", { id }, options)),
 	terminalCreate: (createContract: TerminalCreateContract_Deserialize, spawnContract: ShellSpawnContract_Deserialize | null, options?: InvokeOptions) => typedError<string, Error>(__TAURI_INVOKE("terminal_create", { createContract, spawnContract }, options)),
 	terminalShellWrite: (id: string, data: string, options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("terminal_shell_write", { id, data }, options)),
-	/** Returns the output so far, everything after it is sent to the channel until the terminal is detached */
 	terminalAttach: (id: string, output: Channel<string>, options?: InvokeOptions) => typedError<TerminalOpenContract, Error>(__TAURI_INVOKE("terminal_attach", { id, output }, options)),
 	terminalDetach: (id: string, outputId: number, options?: InvokeOptions) => typedError<null, Error>(__TAURI_INVOKE("terminal_detach", { id, outputId }, options)),
 	terminalGetOneInfo: (id: string, options?: InvokeOptions) => typedError<TerminalInfoContract_Serialize, Error>(__TAURI_INVOKE("terminal_get_one_info", { id }, options)),
@@ -101,7 +100,7 @@ export const tauriEvents = {
 };
 
 /* Types */
-export type Error = { Db: string } | "AlreadyExists" | "NotExists" | "HasUsages";
+export type Error = ({ Db: string }) & { ShellStart?: never } | "AlreadyExists" | "NotExists" | "HasUsages" | ({ ShellStart: string }) & { Db?: never };
 
 export type PlaceholderContract = PlaceholderContract_Serialize | PlaceholderContract_Deserialize;
 
@@ -588,16 +587,12 @@ export type TerminalInfoContract_Serialize = {
 };
 
 export type TerminalOpenContract = {
-	/**  Replayed in order, starting with the history size */
 	history: TerminalOutputSegment[],
 	historySize: ShellSizeContract,
-	shellSize: ShellSizeContract,
 	columnsResizable: boolean,
 };
 
-export type TerminalOutputSegment = ({ Data: string }) & { Resize?: never } | 
-/**  The terminal was resized at this point, replaying it lets xterm.js reflow the output like it did live */
-({ Resize: ShellSizeContract }) & { Data?: never };
+export type TerminalOutputSegment = ({ Data: string }) & { Resize?: never } | ({ Resize: ShellSizeContract }) & { Data?: never };
 
 export type TerminalShellStatus = "None" | "NoneManually" | "NoneSuccessfully" | "Running" | "Restarting" | { Crashed: {
 	code: number,
