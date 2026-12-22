@@ -135,4 +135,17 @@ const selectedSession = computed(() => {
     display: flex;
     width: 100%;
 }
+
+:deep(.v-list-subheader .v-field__input) {
+    color: inherit;
+}
+
+/* The typography classes also set the line height */
+:deep(.v-list-item-title) {
+    line-height: 1.5;
+}
+
+:deep(.v-list-item-subtitle) {
+    line-height: 1rem;
+}
 </style>
