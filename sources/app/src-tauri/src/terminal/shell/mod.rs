@@ -31,9 +31,6 @@ pub struct ShellProcess {
 	columns_resizable: bool,
 	#[cfg(unix)]
 	process_id: Option<libc::pid_t>,
-	/// The command that ran in the shell when it was killed
-	#[cfg(unix)]
-	foreground_group: Option<libc::pid_t>,
 }
 
 /// Pauses the reading, the pseudo terminal then blocks the shell
@@ -168,8 +165,6 @@ impl ShellProcess {
 			columns_resizable: Self::columns_resizable(),
 			#[cfg(unix)]
 			process_id,
-			#[cfg(unix)]
-			foreground_group: None,
 		})
 	}
 
@@ -202,7 +197,6 @@ impl ShellProcess {
 	pub fn kill(&mut self) {
 		#[cfg(unix)]
 		if let Some(group) = self.pty.as_ref().and_then(|pty| pty.master.process_group_leader()).filter(|group| *group > 1) {
-			self.foreground_group = Some(group);
 			unsafe { libc::killpg(group, libc::SIGHUP) };
 		}
 
@@ -212,18 +206,21 @@ impl ShellProcess {
 	/// Kills what ignored `kill`. Windows needs nothing, closing the pseudo terminal already terminates its processes.
 	pub fn kill_forcefully(&self) {
 		#[cfg(unix)]
-		{
-			if let Some(group) = self.foreground_group {
-				unsafe { libc::killpg(group, libc::SIGKILL) };
-			}
+		if let Some(session) = self.process_id {
+			let Ok(output) = std::process::Command::new("ps").args(["-A", "-o", "pid="]).output() else {
+				return;
+			};
 
-			if let Some(process_id) = self.process_id.filter(|_| self.pty.is_some()) {
-				unsafe { libc::kill(process_id, libc::SIGKILL) };
+			// The shell leads its own session, background jobs belong to it as well
+			for process_id in String::from_utf8_lossy(&output.stdout).split_whitespace().filter_map(|id| id.parse().ok()) {
+				if unsafe { libc::getsid(process_id) } == session {
+					unsafe { libc::kill(process_id, libc::SIGKILL) };
+				}
 			}
 		}
 	}
 
-	/// Ends the processes that are still attached. The output ends once they are gone.
+	/// Windows ends the processes that are still attached. The output ends once they are gone.
 	pub fn close_pty(&mut self) {
 		// Can block on Windows
 		let pty = self.pty.take();

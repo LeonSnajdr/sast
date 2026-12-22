@@ -27,6 +27,9 @@ const OUTPUT_PAUSE_LEN: usize = 2 * 1024 * 1024;
 /// The shell continues below this, has to be larger than what the frontend acknowledges at once
 const OUTPUT_RESUME_LEN: usize = 512 * 1024;
 
+/// Alternate screen, soft reset, cursor keys, cursor, mouse, focus events and bracketed paste
+const RESET_MODES: &str = "\x1b[?1049l\x1b[!p\x1b[?1l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?2004l";
+
 /// Returns false once the subscriber is gone
 pub type OutputSubscriber = Box<dyn Fn(&str) -> bool + Send>;
 
@@ -478,8 +481,8 @@ impl Actor {
 			}
 		};
 
-		if cfg!(windows) && generation > 1 {
-			self.scroll_screen_away();
+		if generation > 1 {
+			self.reset_screen();
 		}
 
 		let force_kill = spawn_contract.force_kill;
@@ -620,12 +623,12 @@ impl Actor {
 		}
 	}
 
-	/// ConPTY starts drawing at the top left, that would overwrite the output of the previous shell
-	fn scroll_screen_away(&mut self) {
+	/// Resets the modes of a killed program and scrolls the old output away, ConPTY would overwrite it
+	fn reset_screen(&mut self) {
 		let rows = self.size.rows;
 		let line_breaks = "\r\n".repeat(rows.into());
 
-		self.push_output(&format!("\x1b[?1049l\x1b[{rows};1H{line_breaks}\x1b[H"));
+		self.push_output(&format!("{RESET_MODES}\x1b[{rows};1H{line_breaks}\x1b[H"));
 	}
 
 	async fn exited(&mut self, generation: ShellGeneration, exit: ShellExit) -> Flow {
@@ -869,7 +872,6 @@ mod tests {
 		assert_eq!(closed_events, 1);
 	}
 
-	#[cfg(windows)]
 	#[tokio::test]
 	async fn keeps_the_previous_output_above_a_restarted_shell() {
 		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
@@ -907,7 +909,7 @@ mod tests {
 	#[cfg(windows)]
 	const STUBBORN_COMMAND: &str = "$p = Start-Process ping '-t','127.0.0.1' -NoNewWindow -PassThru; \"pid=$($p.Id);\"; Wait-Process $p.Id";
 	#[cfg(unix)]
-	const STUBBORN_COMMAND: &str = "sh -c 'trap \"\" HUP INT TERM; echo \"pid=$$;\"; while :; do sleep 1; done'; true";
+	const STUBBORN_COMMAND: &str = "sh -c 'trap \"\" HUP INT TERM; echo \"pid=$$;\"; while :; do sleep 1; done' & wait";
 
 	#[cfg(windows)]
 	const FLOOD_COMMAND: &str = "$line = 'x' * 1000; foreach ($i in 1..6000) { [Console]::WriteLine($line) }";

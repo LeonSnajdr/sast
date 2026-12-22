@@ -1,7 +1,7 @@
 use crate::terminal::shell::shell_contracts::ShellSizeContract;
 use serde::{Deserialize, Serialize};
 use specta::Type;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 /// Roughly the 30000 lines of scrollback in xterm.js
 pub const OUTPUT_BUFFER_MAX_LEN: usize = 4 * 1024 * 1024;
@@ -20,7 +20,7 @@ pub struct OutputBuffer {
 	segments: VecDeque<TerminalOutputSegment>,
 	start_size: ShellSizeContract,
 	/// Modes like the alternate screen or bracketed paste that the dropped output set
-	dropped_modes: BTreeMap<u16, bool>,
+	dropped_modes: Vec<(u16, bool)>,
 	len: usize,
 	max_len: usize,
 }
@@ -30,7 +30,7 @@ impl OutputBuffer {
 		Self {
 			segments: VecDeque::new(),
 			start_size: size,
-			dropped_modes: BTreeMap::new(),
+			dropped_modes: Vec::new(),
 			len: 0,
 			max_len,
 		}
@@ -124,7 +124,9 @@ impl OutputBuffer {
 			};
 
 			for mode in sequence[..end].split(';').filter_map(|mode| mode.parse().ok()) {
-				self.dropped_modes.insert(mode, enabled);
+				// In the order they were set, mouse modes replace each other
+				self.dropped_modes.retain(|(dropped_mode, _)| *dropped_mode != mode);
+				self.dropped_modes.push((mode, enabled));
 			}
 		}
 	}
@@ -195,7 +197,7 @@ mod tests {
 		buffer.push_data(&"x".repeat(SEGMENT_MAX_LEN));
 		buffer.push_data("rest of line\nline");
 
-		assert_eq!(buffer.segments(), vec![data("\x1b[?25l\x1b[?1049h\x1b[?2004h"), data("line")]);
+		assert_eq!(buffer.segments(), vec![data("\x1b[?1049h\x1b[?2004h\x1b[?25l"), data("line")]);
 	}
 
 	#[test]
