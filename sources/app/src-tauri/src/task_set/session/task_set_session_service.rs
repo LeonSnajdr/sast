@@ -31,13 +31,14 @@ pub async fn get_one(id: &Uuid) -> Result<TaskSetSessionContract> {
 	Ok(contract)
 }
 
-pub async fn get_failed_task_id(task_set_id: &Uuid) -> Result<Option<Uuid>> {
+/// The first task that failed or was skipped because the task set was stopped
+pub async fn get_resume_task_id(task_set_id: &Uuid) -> Result<Option<Uuid>> {
 	let Some(session) = task_set_session_repository::get_last(task_set_id).await? else {
 		return Ok(None);
 	};
 
 	for task in session.tasks.read().await.iter() {
-		if *task.status.read().await == TaskSetSessionTaskStatus::Failed {
+		if matches!(*task.status.read().await, TaskSetSessionTaskStatus::Failed | TaskSetSessionTaskStatus::Skipped) {
 			return Ok(Some(task.task_id));
 		}
 	}

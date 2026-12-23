@@ -42,6 +42,9 @@ pub async fn attach(id: Uuid, subscriber_id: u32, subscriber: OutputSubscriber) 
 
 	let open_model = terminal.attach(subscriber_id, page_load, subscriber).await?;
 
+	// The page was possibly reloaded in the meantime
+	let _ = terminal.detach_old_pages(PAGE_LOAD.load(Ordering::SeqCst)).await;
+
 	Ok(TerminalOpenContract::from(open_model))
 }
 
@@ -90,6 +93,14 @@ pub async fn shell_resize(id: Uuid, resize_contract: ShellSizeContract) -> Resul
 
 pub async fn close_first(filter: &TerminalFilter) -> Result<()> {
 	if let Some(terminal) = terminal_repository::get_first(filter).await {
+		terminal.close().await?;
+	}
+
+	Ok(())
+}
+
+pub async fn close_many(filter: &TerminalFilter) -> Result<()> {
+	for terminal in terminal_repository::get_many(filter).await {
 		terminal.close().await?;
 	}
 

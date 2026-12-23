@@ -107,11 +107,11 @@ pub async fn restart_one(app_handle: AppHandle, project_id: Uuid, task_set_id: U
 pub async fn restart_one_failed(app_handle: AppHandle, project_id: Uuid, task_set_id: Uuid) -> Result<()> {
 	let task_set_task_infos = task_set_task_repository::get_all_info(task_set_id).await?;
 
-	let failed_task_id = task_set_session_service::get_failed_task_id(&task_set_id).await?.ok_or(Error::NotExists)?;
+	let resume_task_id = task_set_session_service::get_resume_task_id(&task_set_id).await?.ok_or(Error::NotExists)?;
 
 	let resume_index = task_set_task_infos
 		.iter()
-		.position(|task_set_task| task_set_task.task_id == failed_task_id)
+		.position(|task_set_task| task_set_task.task_id == resume_task_id)
 		.ok_or(Error::NotExists)?;
 
 	let session_id = task_set_session_service::start(&app_handle, &project_id, &task_set_id, &task_set_task_infos, TaskSetSessionKind::RestartFailed).await?;
@@ -216,18 +216,10 @@ pub async fn stop_one(task_set_id: Uuid) -> Result<()> {
 
 	task_set_session_service::cancel(&task_set_id).await;
 
-	for task_set_task in task_set_tasks {
-		close_task_terminal(&task_set_task.task_id).await?;
-	}
-
-	Ok(())
-}
-
-async fn close_task_terminal(task_id: &Uuid) -> Result<()> {
 	let filter = TerminalFilter {
-		task_ids: Some(vec![*task_id]),
+		task_ids: Some(task_set_tasks.iter().map(|task_set_task| task_set_task.task_id).collect()),
 		..TerminalFilter::default()
 	};
 
-	terminal_service::close_first(&filter).await
+	terminal_service::close_many(&filter).await
 }
