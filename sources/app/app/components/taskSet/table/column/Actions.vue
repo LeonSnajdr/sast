@@ -126,13 +126,13 @@ const stop = async () => {
 
     const stopResult = await commands.taskSetStopOne(props.taskSet.id);
 
+    isStopping.value = false;
+
     if (stopResult.status === "error") {
         notify.error(t("action.stop.error", { type: t("taskSet.singular"), name: props.taskSet.name }), { error: stopResult.error });
         return;
     }
 
     notify.success(t("action.stop.success", { type: t("taskSet.singular"), name: props.taskSet.name }));
-
-    isStopping.value = false;
 };
 </script>
