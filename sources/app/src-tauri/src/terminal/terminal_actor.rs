@@ -1,10 +1,11 @@
+use crate::events::{self, AppEvent};
 use crate::prelude::*;
 use crate::terminal::shell::shell_contracts::{ShellSizeContract, ShellSpawnContract};
 use crate::terminal::shell::shell_enums::ShellKillReason;
 use crate::terminal::shell::{ShellExit, ShellProcess};
 use crate::terminal::terminal_contracts::{TerminalCreateContract, TerminalRestartContract};
 use crate::terminal::terminal_enums::{TerminalHistoryPersistence, TerminalShellStatus};
-use crate::terminal::terminal_events::{self, TerminalCreatedEventData, TerminalEvent, TerminalShellStatusChangedEventData, TerminalUpdatedEventData};
+use crate::terminal::terminal_events::{TerminalCreatedEventData, TerminalShellStatusChangedEventData, TerminalUpdatedEventData};
 use crate::terminal::terminal_models::{TerminalInfoModel, TerminalOpenModel};
 use crate::terminal::terminal_output::{OutputBuffer, OUTPUT_BUFFER_MAX_LEN};
 use crate::terminal::terminal_repository;
@@ -12,34 +13,27 @@ use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
-/// Time to react to ctrl+c before the shell is killed
 const FORCE_KILL_DELAY: Duration = Duration::from_millis(500);
 
-/// Time for a killed shell and its processes to exit, more is not waited for
 const KILL_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Interval to check whether the processes of a killed shell are gone
 const EXIT_POLL_DELAY: Duration = Duration::from_millis(100);
 
 /// Background processes can keep the output open after the shell exited
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
 
-/// The shell is paused while a subscriber lags behind by more than this many UTF-16 units
 const OUTPUT_PAUSE_LEN: usize = 2 * 1024 * 1024;
 
-/// The shell continues below this, has to be larger than what the frontend acknowledges at once
+/// Has to be larger than what the frontend acknowledges at once
 const OUTPUT_RESUME_LEN: usize = 512 * 1024;
 
 /// Alternate screen, soft reset, cursor keys, cursor, mouse, cursor blinking, focus events and bracketed paste
 const RESET_MODES: &str = "\x1b[?1049l\x1b[!p\x1b[?1l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1016l\x1b[?12l\x1b[?1004l\x1b[?2004l";
 
-/// Returns false once the subscriber is gone
 pub type OutputSubscriber = Box<dyn Fn(&str) -> bool + Send>;
 
-/// Tells the messages of a shell from those of its predecessor
 type ShellGeneration = u64;
 
-/// Handle to the actor that owns the terminal and handles one message after the other
 #[derive(Clone)]
 pub struct Terminal {
 	pub id: Uuid,
@@ -109,7 +103,6 @@ enum StartReply {
 }
 
 impl StartReply {
-	/// Answers a start that never happens
 	fn cancel(self, reason: ShellKillReason) {
 		match self {
 			StartReply::Started(reply) => drop(reply.send(Err(Error::ShellStart("The start was cancelled".to_string())))),
@@ -158,7 +151,7 @@ impl Terminal {
 		terminal_repository::create_one(terminal.clone()).await;
 		tokio::spawn(actor.run());
 
-		terminal_events::publish(TerminalEvent::Created(TerminalCreatedEventData {
+		events::publish(AppEvent::TerminalCreated(TerminalCreatedEventData {
 			project_id: create_contract.project_id,
 			id,
 			jump_into: create_contract.jump_into,
@@ -171,7 +164,6 @@ impl Terminal {
 		self.info.borrow().clone()
 	}
 
-	/// Starts the shell, a running shell is killed first
 	pub async fn start(&self, spawn_contract: ShellSpawnContract) -> Result<()> {
 		self.request(|reply| Message::Start {
 			spawn_contract,
@@ -180,7 +172,6 @@ impl Terminal {
 		.await?
 	}
 
-	/// Starts the shell and waits until it is gone
 	pub async fn run(&self, spawn_contract: ShellSpawnContract) -> Result<ShellKillReason> {
 		self.request(|reply| Message::Start {
 			spawn_contract,
@@ -189,9 +180,7 @@ impl Terminal {
 		.await?
 	}
 
-	/// Kills the shell and waits until it is gone
 	pub async fn kill(&self, reason: ShellKillReason) {
-		// A terminal that is gone has no shell anymore
 		let _ = self.request(|reply| Message::Kill { reason, reply }).await;
 	}
 
@@ -199,7 +188,6 @@ impl Terminal {
 		let _ = self.request(|reply| Message::Close { reply }).await;
 	}
 
-	/// Closes the terminal if it still waits for its restart
 	pub async fn close_restarting(&self) {
 		let _ = self.request(|reply| Message::CloseRestarting { reply }).await;
 	}
@@ -216,7 +204,6 @@ impl Terminal {
 		self.send(Message::Resize(size)).await
 	}
 
-	/// Returns the output so far, the subscriber receives everything after it
 	pub async fn attach(&self, subscriber_id: u32, page_load: u64, subscriber: OutputSubscriber) -> Result<TerminalOpenModel> {
 		self.request(|reply| Message::Attach {
 			subscriber_id,
@@ -258,7 +245,6 @@ struct Subscriber {
 	id: u32,
 	page_load: u64,
 	send: OutputSubscriber,
-	/// UTF-16 units that were sent but not processed yet
 	pending_len: usize,
 }
 
@@ -287,7 +273,6 @@ struct Actor {
 	subscribers: Vec<Subscriber>,
 	generation: ShellGeneration,
 	shell: Option<RunningShell>,
-	/// Started once the running shell is gone
 	pending_start: Option<(ShellSpawnContract, StartReply)>,
 	close_replies: Vec<oneshot::Sender<()>>,
 }
@@ -310,7 +295,6 @@ impl Actor {
 		match message {
 			Message::Start { spawn_contract, reply } => {
 				if self.shell.is_some() {
-					// A newer start replaces a pending one
 					self.cancel_pending_start(ShellKillReason::Restart);
 					self.pending_start = Some((spawn_contract, reply));
 
@@ -327,7 +311,6 @@ impl Actor {
 					self.kill(reason);
 				}
 				None => {
-					// Lets a task set clean it up later
 					if let ShellKillReason::Restart = reason {
 						self.set_status(TerminalShellStatus::Restarting);
 					}
@@ -365,7 +348,7 @@ impl Actor {
 				});
 
 				let info = self.info.borrow().clone();
-				terminal_events::publish(TerminalEvent::Updated(TerminalUpdatedEventData {
+				events::publish(AppEvent::TerminalUpdated(TerminalUpdatedEventData {
 					project_id: info.project_id,
 					id: self.id,
 					jump_into: restart_contract.jump_into,
@@ -572,7 +555,6 @@ impl Actor {
 			return;
 		};
 
-		// The first reason wins
 		if shell.kill_reason.is_some() {
 			return;
 		}
@@ -588,7 +570,6 @@ impl Actor {
 		shell.kill_deadline = Some(Instant::now() + kill_delay + KILL_TIMEOUT);
 
 		if shell.force_kill {
-			// ctrl+c lets the running command clean up
 			shell.process.write(vec![3]);
 			self.send_later(kill_delay, Message::ForceKill { generation });
 		} else {
@@ -622,13 +603,11 @@ impl Actor {
 		self.update_output_paused();
 	}
 
-	/// Slows the shell down to what the subscribers can process
 	fn update_output_paused(&mut self) {
 		let Some(shell) = self.shell.as_mut() else {
 			return;
 		};
 
-		// The rest of the output of an exited shell is read without waiting
 		if shell.exit_reason.is_some() && shell.kill_reason.is_none() {
 			return;
 		}
@@ -642,7 +621,7 @@ impl Actor {
 		}
 	}
 
-	/// Resets the modes of a killed program and scrolls the old output away, ConPTY would overwrite it
+	/// ConPTY would overwrite the old output, so it is scrolled away
 	fn reset_screen(&mut self) {
 		let rows = self.size.rows;
 		let line_breaks = "\r\n".repeat(rows.into());
@@ -689,7 +668,6 @@ impl Actor {
 		Flow::Continue
 	}
 
-	/// Waits for killed processes that redirected their output, the drain timeout ends the waiting
 	async fn output_ended(&mut self, generation: ShellGeneration) -> Flow {
 		let is_waiting = self
 			.shell_of(generation)
@@ -703,7 +681,6 @@ impl Actor {
 		self.shell_gone().await
 	}
 
-	/// The shell exited and its output is complete
 	async fn shell_gone(&mut self) -> Flow {
 		let Some(RunningShell {
 			exit_reason: Some(exit_reason),
@@ -716,7 +693,6 @@ impl Actor {
 			return Flow::Continue;
 		};
 
-		// The shell can be killed after its exit, while the output is still read
 		let reason = kill_reason.unwrap_or(exit_reason);
 		let flow = self.finish(reason.clone()).await;
 
@@ -739,7 +715,6 @@ impl Actor {
 		}
 	}
 
-	/// Keeps or removes the terminal
 	async fn finish(&mut self, reason: ShellKillReason) -> Flow {
 		let keep_terminal = self.close_replies.is_empty()
 			&& matches!(
@@ -770,7 +745,7 @@ impl Actor {
 		self.info.send_modify(|info| info.shell_status = status.clone());
 
 		let info = self.info.borrow().clone();
-		terminal_events::publish(TerminalEvent::ShellStatusChanged(TerminalShellStatusChangedEventData {
+		events::publish(AppEvent::TerminalShellStatusChanged(TerminalShellStatusChangedEventData {
 			project_id: info.project_id,
 			id: self.id,
 			status,
@@ -779,7 +754,7 @@ impl Actor {
 
 	async fn remove(&mut self) {
 		terminal_repository::delete_one(&self.id).await;
-		terminal_events::publish(TerminalEvent::Closed(self.id));
+		events::publish(AppEvent::TerminalClosed(self.id));
 
 		for reply in self.close_replies.drain(..) {
 			let _ = reply.send(());
@@ -873,7 +848,6 @@ mod tests {
 		assert!(matches!(reason, ShellKillReason::Error { code: 3, .. }));
 		wait_until_removed(terminal.id).await;
 
-		// A terminal that is gone counts as killed and closed
 		terminal.kill(ShellKillReason::Restart).await;
 		terminal.close().await;
 	}
@@ -881,7 +855,7 @@ mod tests {
 	#[tokio::test]
 	async fn restarts_a_running_shell() {
 		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Never)).await.unwrap();
-		let mut events = terminal_events::subscribe();
+		let mut events = events::subscribe();
 
 		let first = tokio::spawn({
 			let terminal = terminal.clone();
@@ -900,7 +874,7 @@ mod tests {
 
 		let mut closed_events = 0;
 		while let Ok(event) = events.try_recv() {
-			if matches!(event, TerminalEvent::Closed(id) if id == terminal.id) {
+			if matches!(event, AppEvent::TerminalClosed(id) if id == terminal.id) {
 				closed_events += 1;
 			}
 		}
@@ -1028,7 +1002,6 @@ mod tests {
 			async move { terminal.run(spawn_contract(FLOOD_COMMAND, false)).await.unwrap() }
 		});
 
-		// The output stops growing once the shell is paused
 		let mut paused_len = 0;
 		loop {
 			assert!(tokio::time::timeout(Duration::from_secs(1), &mut run).await.is_err());
@@ -1042,7 +1015,6 @@ mod tests {
 		}
 		assert!(paused_len < 2 * OUTPUT_PAUSE_LEN);
 
-		// Without a subscriber nothing has to be acknowledged
 		terminal.detach(1).await.unwrap();
 		assert!(matches!(run.await.unwrap(), ShellKillReason::Success));
 
@@ -1091,7 +1063,6 @@ mod tests {
 		let live_output = Arc::new(Mutex::new(String::new()));
 		terminal.attach(1, 0, collect_output(&live_output)).await.unwrap();
 
-		// A NUL byte is rejected on every platform
 		let started = terminal.start(spawn_contract("echo \0", false)).await;
 		let exited = terminal.run(spawn_contract("echo \0", false)).await;
 

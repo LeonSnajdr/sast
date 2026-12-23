@@ -8,10 +8,8 @@ const CURSOR_POSITION_REPLY: &str = "\x1b[1;1R";
 const DEVICE_ATTRIBUTES_QUERY: &str = "\x1b[c";
 const DEVICE_ATTRIBUTES_REPLY: &str = "\x1b[?1;2c";
 
-/// Longer unfinished escape sequences are passed on
 const MAX_PENDING_LEN: usize = 4096;
 
-/// portable-pty prefers the ConPTY next to the executable
 pub fn is_shipped_conpty_available() -> bool {
 	static AVAILABLE: OnceLock<bool> = OnceLock::new();
 
@@ -89,7 +87,6 @@ fn start_console_host() -> Result<(), String> {
 /// Answers ConPTY's startup queries, the shell does not start before.
 /// They are removed from the output, so xterm.js does not answer again.
 pub struct ConptyStartupQueries {
-	/// A cut off escape sequence
 	pending: String,
 	cursor_position_answered: bool,
 	device_attributes_answered: bool,
@@ -112,7 +109,6 @@ impl ConptyStartupQueries {
 		}
 	}
 
-	/// Removes the startup queries from the output and returns the reply that has to be written to the pty
 	pub fn answer(&mut self, output: &mut String) -> Option<String> {
 		if self.finished {
 			return None;
@@ -161,7 +157,6 @@ impl ConptyStartupQueries {
 		}
 	}
 
-	/// Length of the escape sequence the text starts with
 	fn sequence_len(text: &str) -> Sequence {
 		let bytes = text.as_bytes();
 
@@ -171,13 +166,11 @@ impl ConptyStartupQueries {
 
 		match bytes.get(1) {
 			None => Sequence::Incomplete,
-			// CSI: parameters and intermediates, then a final byte from @ to ~
 			Some(b'[') => match bytes[2..].iter().position(|byte| (0x40..=0x7e).contains(byte)) {
 				Some(index) => Sequence::Complete(index + 3),
 				None if bytes[2..].iter().all(|byte| (0x20..=0x3f).contains(byte)) => Sequence::Incomplete,
 				None => Sequence::NotAnEscapeSequence,
 			},
-			// OSC: ends with BEL or ESC \
 			Some(b']') => {
 				let end = bytes[2..].iter().enumerate().find_map(|(index, byte)| match byte {
 					0x07 => Some(index + 3),
@@ -187,13 +180,11 @@ impl ConptyStartupQueries {
 
 				end.map_or(Sequence::Incomplete, Sequence::Complete)
 			}
-			// Character set designations like ESC ( B
 			Some(0x20..=0x2f) => match bytes.get(2) {
 				None => Sequence::Incomplete,
 				Some(0x30..=0x7e) => Sequence::Complete(3),
 				Some(_) => Sequence::NotAnEscapeSequence,
 			},
-			// Two byte sequences like ESC =
 			Some(0x30..=0x7e) => Sequence::Complete(2),
 			Some(_) => Sequence::NotAnEscapeSequence,
 		}

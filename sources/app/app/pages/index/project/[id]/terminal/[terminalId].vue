@@ -56,7 +56,6 @@ const searchQuery = ref("");
 
 let columnsResizable = true;
 
-// The page can be left while it is still mounting
 let isUnmounted = false;
 const disposers: (() => void)[] = [];
 const onDispose = (dispose: () => void) => (isUnmounted ? dispose() : disposers.push(dispose));
@@ -70,7 +69,6 @@ onMounted(async () => {
 
     if (isUnmounted) return;
 
-    // Holds back output that arrives before the history is written
     let pendingOutput: string[] | undefined = [];
     const output = new Channel<string>((data) => {
         if (isUnmounted) return;
@@ -165,7 +163,6 @@ onMounted(async () => {
 
     terminal.open(termElement.value!);
 
-    // Replayed with the original sizes, so xterm.js wraps it like it did live
     for (const segment of openContract.history) {
         if (segment.Resize) {
             const { cols, rows } = segment.Resize;

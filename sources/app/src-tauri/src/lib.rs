@@ -1,5 +1,6 @@
 mod db;
 mod error;
+mod events;
 mod placeholder;
 mod prelude;
 mod project;
@@ -26,7 +27,6 @@ use crate::terminal::terminal_events::*;
 
 fn specta_builder() -> Builder<tauri::Wry> {
 	Builder::<tauri::Wry>::new()
-		// The frontend checks the { status: "ok" | "error" } results of the commands
 		.error_handling(tauri_specta::ErrorHandlingMode::Result)
 		.commands(collect_commands![
 			setting_initialize,
@@ -129,7 +129,7 @@ pub fn run() {
 		})
 		.setup(move |app| {
 			builder.mount_events(app)?;
-			terminal::terminal_events::forward_to_frontend(app.handle().clone());
+			events::forward_to_frontend(app.handle().clone());
 
 			if let Some(window) = app.get_webview_window("main") {
 				#[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -158,7 +158,6 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-	/// Regenerates the TypeScript bindings without starting the app: cargo test export_bindings
 	#[test]
 	fn export_bindings() {
 		super::specta_builder()

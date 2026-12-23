@@ -1,15 +1,13 @@
 use chrono::Utc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use tauri::AppHandle;
-use tauri_specta::Event;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
+use crate::events::{self, AppEvent};
 use crate::prelude::*;
 use crate::task_set::session::task_set_session_contracts::TaskSetSessionContract;
 use crate::task_set::session::task_set_session_enums::{TaskSetSessionKind, TaskSetSessionStatus, TaskSetSessionTaskStatus};
-use crate::task_set::session::task_set_session_events::{TaskSetSessionFinishedEvent, TaskSetSessionStartedEvent, TaskSetSessionUpdatedEvent};
 use crate::task_set::session::task_set_session_filters::TaskSetSessionFilter;
 use crate::task_set::session::task_set_session_models::{TaskSetSessionModel, TaskSetSessionTaskModel};
 use crate::task_set::session::task_set_session_repository;
@@ -31,7 +29,6 @@ pub async fn get_one(id: &Uuid) -> Result<TaskSetSessionContract> {
 	Ok(contract)
 }
 
-/// The task that failed, or the first one if the task set was stopped, as that closed all terminals
 pub async fn get_resume_task_id(task_set_id: &Uuid) -> Result<Option<Uuid>> {
 	let Some(session) = task_set_session_repository::get_last(task_set_id).await? else {
 		return Ok(None);
@@ -48,13 +45,7 @@ pub async fn get_resume_task_id(task_set_id: &Uuid) -> Result<Option<Uuid>> {
 	Ok(None)
 }
 
-pub async fn start(
-	app_handle: &AppHandle,
-	project_id: &Uuid,
-	task_set_id: &Uuid,
-	task_set_tasks: &Vec<TaskSetTaskInfoModel>,
-	kind: TaskSetSessionKind,
-) -> Result<Uuid> {
+pub async fn start(project_id: &Uuid, task_set_id: &Uuid, task_set_tasks: &Vec<TaskSetTaskInfoModel>, kind: TaskSetSessionKind) -> Result<Uuid> {
 	let project_id = project_id.clone();
 	let task_set_id = task_set_id.clone();
 	let task_set_tasks = task_set_tasks.clone();
@@ -63,12 +54,12 @@ pub async fn start(
 
 	let created_session = task_set_session_repository::create(session).await?;
 
-	let _ = TaskSetSessionStartedEvent(created_session.id).emit(app_handle);
+	events::publish(AppEvent::TaskSetSessionStarted(created_session.id));
 
 	Ok(created_session.id)
 }
 
-pub async fn finish(app_handle: &AppHandle, session_id: &Uuid) -> Result<()> {
+pub async fn finish(session_id: &Uuid) -> Result<()> {
 	let session = task_set_session_repository::get_one(session_id).await?;
 
 	let mut status = match session.cancelled.load(Ordering::SeqCst) {
@@ -92,12 +83,11 @@ pub async fn finish(app_handle: &AppHandle, session_id: &Uuid) -> Result<()> {
 	*session.status.write().await = status;
 	*session.date_finished.write().await = Some(Utc::now());
 
-	let _ = TaskSetSessionFinishedEvent(session_id.clone()).emit(app_handle);
+	events::publish(AppEvent::TaskSetSessionFinished(*session_id));
 
 	Ok(())
 }
 
-/// Running sessions of the task set start no further tasks
 pub async fn cancel(task_set_id: &Uuid) {
 	for session in task_set_session_repository::get_many(task_set_id).await {
 		session.cancelled.store(true, Ordering::SeqCst);
@@ -139,7 +129,7 @@ fn build_session_tasks(task_set_tasks: Vec<TaskSetTaskInfoModel>) -> Vec<TaskSet
 		.collect()
 }
 
-pub async fn start_task(app_handle: &AppHandle, task_set_session_id: &Uuid, task_id: &Uuid) -> Result<()> {
+pub async fn start_task(task_set_session_id: &Uuid, task_id: &Uuid) -> Result<()> {
 	let session = task_set_session_repository::get_one(task_set_session_id).await?;
 
 	let mut tasks_guard = session.tasks.write().await;
@@ -147,13 +137,13 @@ pub async fn start_task(app_handle: &AppHandle, task_set_session_id: &Uuid, task
 		*task.date_started.write().await = Some(Utc::now());
 		*task.status.write().await = TaskSetSessionTaskStatus::Running;
 
-		let _ = TaskSetSessionUpdatedEvent(task_set_session_id.clone()).emit(app_handle);
+		events::publish(AppEvent::TaskSetSessionUpdated(*task_set_session_id));
 	}
 
 	Ok(())
 }
 
-pub async fn finish_task(app_handle: &AppHandle, task_set_session_id: &Uuid, task_id: &Uuid, status: TaskSetSessionTaskStatus) -> Result<()> {
+pub async fn finish_task(task_set_session_id: &Uuid, task_id: &Uuid, status: TaskSetSessionTaskStatus) -> Result<()> {
 	let session = task_set_session_repository::get_one(task_set_session_id).await?;
 
 	let mut tasks_guard = session.tasks.write().await;
@@ -161,7 +151,7 @@ pub async fn finish_task(app_handle: &AppHandle, task_set_session_id: &Uuid, tas
 		*task.date_finished.write().await = Some(Utc::now());
 		*task.status.write().await = status.clone();
 
-		let _ = TaskSetSessionUpdatedEvent(task_set_session_id.clone()).emit(app_handle);
+		events::publish(AppEvent::TaskSetSessionUpdated(*task_set_session_id));
 	}
 
 	Ok(())

@@ -4,7 +4,6 @@ fn main() {
 	tauri_build::build()
 }
 
-/// Downloads the ConPTY that is shipped with the app, see conpty/README.md
 mod conpty {
 	use sha2::{Digest, Sha256};
 	use std::path::{Path, PathBuf};
@@ -69,7 +68,6 @@ mod conpty {
 
 		std::fs::create_dir_all(&extract_dir).unwrap();
 
-		// A nupkg is a zip file
 		run(Command::new(system32.join("tar.exe"))
 			.arg("-xf")
 			.arg(&nupkg_path)

@@ -16,7 +16,6 @@ const { setting } = storeToRefs(settingStore);
 
 const isInitialized = ref(false);
 
-// The settings are outside of the project page, but terminals still change meanwhile
 const listening = Promise.all([
     useBackendEvent(events.terminalClosedEvent, terminalStore.closed),
     useBackendEvent(events.terminalShellStatusChangedEvent, terminalStore.statusChanged)

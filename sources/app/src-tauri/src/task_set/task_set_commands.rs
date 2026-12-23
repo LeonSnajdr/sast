@@ -1,4 +1,3 @@
-use tauri::AppHandle;
 use uuid::Uuid;
 
 use crate::prelude::*;
@@ -41,22 +40,22 @@ pub async fn task_set_delete_one(id: Uuid) -> Result<()> {
 }
 
 #[tauri::command]
-pub async fn task_set_start_one(app_handle: AppHandle, project_id: Uuid, task_set_id: Uuid) -> Result<()> {
-	task_set_service::start_one(app_handle, project_id, task_set_id).await?;
+pub async fn task_set_start_one(project_id: Uuid, task_set_id: Uuid) -> Result<()> {
+	task_set_service::start_one(project_id, task_set_id).await?;
 
 	Ok(())
 }
 
 #[tauri::command]
-pub async fn task_set_restart_one(app_handle: AppHandle, project_id: Uuid, task_set_id: Uuid) -> Result<()> {
-	task_set_service::restart_one(app_handle, project_id, task_set_id).await?;
+pub async fn task_set_restart_one(project_id: Uuid, task_set_id: Uuid) -> Result<()> {
+	task_set_service::restart_one(project_id, task_set_id).await?;
 
 	Ok(())
 }
 
 #[tauri::command]
-pub async fn task_set_restart_one_failed(app_handle: AppHandle, project_id: Uuid, task_set_id: Uuid) -> Result<()> {
-	task_set_service::restart_one_failed(app_handle, project_id, task_set_id).await?;
+pub async fn task_set_restart_one_failed(project_id: Uuid, task_set_id: Uuid) -> Result<()> {
+	task_set_service::restart_one_failed(project_id, task_set_id).await?;
 
 	Ok(())
 }

@@ -31,7 +31,6 @@ pub async fn start(id: Uuid, spawn_contract: ShellSpawnContract) -> Result<()> {
 	terminal.start(spawn_contract).await
 }
 
-/// Returns whether the shell succeeded
 pub async fn start_blocking(id: Uuid, spawn_contract: ShellSpawnContract) -> Result<bool> {
 	let terminal = terminal_repository::get_one(&id).await?;
 
@@ -62,7 +61,6 @@ pub fn page_loaded() {
 
 	tauri::async_runtime::spawn(async move {
 		for terminal in terminal_repository::get_many(&TerminalFilter::default()).await {
-			// The terminal can be closed in the meantime
 			let _ = terminal.detach_old_pages(page_load).await;
 		}
 	});
@@ -102,17 +100,14 @@ pub async fn close_many(filter: &TerminalFilter) {
 	for_each(filter, |terminal| async move { terminal.close().await }).await;
 }
 
-/// Closes the terminals that were scheduled for a restart but not restarted
 pub async fn close_restarting(filter: &TerminalFilter) {
 	for_each(filter, |terminal| async move { terminal.close_restarting().await }).await;
 }
 
-/// Kills the shells and marks the terminals as restarting
 pub async fn restart_schedule(filter: &TerminalFilter) {
 	for_each(filter, |terminal| async move { terminal.kill(ShellKillReason::Restart).await }).await;
 }
 
-/// Runs the action for all terminals at the same time, as it can take seconds until a shell is gone
 async fn for_each<F: Future<Output = ()> + Send + 'static>(filter: &TerminalFilter, action: impl Fn(Terminal) -> F) {
 	let actions: JoinSet<_> = terminal_repository::get_many(filter).await.into_iter().map(action).collect();
 

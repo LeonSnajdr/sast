@@ -17,14 +17,12 @@ pub struct ShellExit {
 	pub message: String,
 }
 
-/// The pseudo terminal of a running shell
 struct Pty {
 	master: Box<dyn MasterPty + Send>,
 	writer: mpsc::Sender<Vec<u8>>,
 }
 
 pub struct ShellProcess {
-	/// None once the shell exited
 	pty: Option<Pty>,
 	killer: Box<dyn ChildKiller + Send + Sync>,
 	output_gate: Arc<OutputGate>,
@@ -33,7 +31,6 @@ pub struct ShellProcess {
 	process_id: Option<libc::pid_t>,
 }
 
-/// Pauses the reading, the pseudo terminal then blocks the shell
 #[derive(Default)]
 struct OutputGate {
 	paused: Mutex<bool>,
@@ -53,7 +50,6 @@ impl OutputGate {
 }
 
 impl ShellProcess {
-	/// Blocks. The callbacks run on background threads in no fixed order.
 	pub fn spawn(
 		spawn_contract: &ShellSpawnContract,
 		size: &ShellSizeContract,
@@ -81,7 +77,6 @@ impl ShellProcess {
 
 		let (writer_sender, writer_receiver) = mpsc::channel::<Vec<u8>>();
 
-		// Blocks while the shell does not read
 		std::thread::spawn(move || {
 			for bytes in writer_receiver {
 				if let Err(error) = writer.write_all(&bytes).and_then(|_| writer.flush()) {
@@ -193,7 +188,6 @@ impl ShellProcess {
 		self.output_gate.set_paused(paused);
 	}
 
-	/// Terminates the shell on Windows and asks it to exit with SIGHUP on Unix
 	pub fn kill(&mut self) {
 		#[cfg(unix)]
 		if let Some(group) = self.pty.as_ref().and_then(|pty| pty.master.process_group_leader()).filter(|group| *group > 1) {
@@ -203,7 +197,7 @@ impl ShellProcess {
 		let _ = self.killer.kill();
 	}
 
-	/// Kills what ignored `kill`. Windows needs nothing, closing the pseudo terminal already terminates its processes.
+	/// Nothing to do on Windows, closing the pseudo terminal already ends its processes
 	pub fn kill_forcefully(&self) {
 		#[cfg(unix)]
 		for process_id in self.session_process_ids() {
@@ -211,7 +205,6 @@ impl ShellProcess {
 		}
 	}
 
-	/// Whether processes outlive the pseudo terminal, on Windows they cannot
 	pub fn has_processes(&self) -> bool {
 		#[cfg(unix)]
 		return !self.session_process_ids().is_empty();
@@ -220,7 +213,6 @@ impl ShellProcess {
 		return false;
 	}
 
-	/// The shell leads its own session, background jobs belong to it as well
 	#[cfg(unix)]
 	fn session_process_ids(&self) -> Vec<libc::pid_t> {
 		let Some(session) = self.process_id else { return Vec::new() };
@@ -235,7 +227,6 @@ impl ShellProcess {
 			.collect()
 	}
 
-	/// Windows ends the processes that are still attached. The output ends once they are gone.
 	pub fn close_pty(&mut self) {
 		// Can block on Windows
 		let pty = self.pty.take();
@@ -300,7 +291,6 @@ impl ShellProcess {
 		cmd
 	}
 
-	/// Not with the built-in ConPTY, see conpty/README.md
 	pub fn columns_resizable() -> bool {
 		#[cfg(target_os = "windows")]
 		return shell_conpty::is_shipped_conpty_available();
@@ -309,7 +299,6 @@ impl ShellProcess {
 		return true;
 	}
 
-	/// Leaves the bytes of a character that is cut off at the end for the next chunk
 	fn take_complete_text(bytes: &mut Vec<u8>) -> String {
 		let incomplete_len = match bytes.utf8_chunks().last() {
 			Some(chunk) if std::str::from_utf8(chunk.invalid()).is_err_and(|error| error.error_len().is_none()) => chunk.invalid().len(),
@@ -326,7 +315,6 @@ impl ShellProcess {
 
 impl Drop for ShellProcess {
 	fn drop(&mut self) {
-		// Lets the reader thread end
 		self.output_gate.set_paused(false);
 	}
 }

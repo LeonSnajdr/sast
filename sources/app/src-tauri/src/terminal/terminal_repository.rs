@@ -6,7 +6,6 @@ use std::sync::LazyLock;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-// In creation order, as shown in the frontend
 static TERMINALS: LazyLock<RwLock<Vec<Terminal>>> = LazyLock::new(|| RwLock::new(Vec::new()));
 
 pub async fn create_one(terminal: Terminal) {

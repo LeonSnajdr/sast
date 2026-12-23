@@ -3,13 +3,10 @@ use serde::{Deserialize, Serialize};
 use specta::Type;
 use std::collections::VecDeque;
 
-/// Roughly the 30000 lines of scrollback in xterm.js
 pub const OUTPUT_BUFFER_MAX_LEN: usize = 4 * 1024 * 1024;
 
-/// Cursor blinking, alternate screen and mouse, like in xterm.js
 const MODES_KEPT_BY_SOFT_RESET: [u16; 12] = [9, 12, 47, 1000, 1002, 1003, 1005, 1006, 1015, 1016, 1047, 1049];
 
-/// Small chunks are merged up to this size
 const SEGMENT_MAX_LEN: usize = 64 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Type, Serialize, Deserialize)]
@@ -18,11 +15,9 @@ pub enum TerminalOutputSegment {
 	Resize(ShellSizeContract),
 }
 
-/// Raw shell output, replayed when the terminal is opened
 pub struct OutputBuffer {
 	segments: VecDeque<TerminalOutputSegment>,
 	start_size: ShellSizeContract,
-	/// Modes like the alternate screen or bracketed paste that the dropped output set
 	dropped_modes: Vec<(u16, bool)>,
 	len: usize,
 	max_len: usize,
@@ -39,7 +34,6 @@ impl OutputBuffer {
 		}
 	}
 
-	/// The size the terminal had when the first segment was written
 	pub fn start_size(&self) -> &ShellSizeContract {
 		&self.start_size
 	}
@@ -114,7 +108,6 @@ impl OutputBuffer {
 		self.remember_modes(&dropped);
 	}
 
-	/// Finds DEC private modes like ESC [ ? 1049 h, ESC c and ESC [ ! p reset them
 	fn remember_modes(&mut self, dropped: &str) {
 		for sequence in dropped.split('\x1b').skip(1) {
 			if sequence.starts_with('c') {
@@ -134,7 +127,6 @@ impl OutputBuffer {
 			};
 
 			for mode in sequence[..end].split(';').filter_map(|mode| mode.parse().ok()) {
-				// In the order they were set, mouse modes replace each other
 				self.dropped_modes.retain(|(dropped_mode, _)| *dropped_mode != mode);
 				self.dropped_modes.push((mode, enabled));
 			}
