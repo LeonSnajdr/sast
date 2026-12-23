@@ -10,10 +10,18 @@ export const useTerminalStore = defineStore("terminal", () => {
     const allTerminals = ref<TerminalInfoContract[]>([]);
 
     const pendingShellStatuses = new Map<string, TerminalShellStatus>();
+    const closedIds = new Set<string>();
 
     const terminals = computed(() => {
         return allTerminals.value.filter((x) => x.projectId === selectedProject.value.id);
     });
+
+    const addTerminal = (terminal: TerminalInfoContract) => {
+        const shellStatus = pendingShellStatuses.get(terminal.id) ?? terminal.shellStatus;
+        pendingShellStatuses.delete(terminal.id);
+
+        allTerminals.value.push({ ...terminal, shellStatus });
+    };
 
     const loadAll = async () => {
         isLoading.value = true;
@@ -30,8 +38,8 @@ export const useTerminalStore = defineStore("terminal", () => {
 
             if (existing) {
                 lodAssign(existing, { ...fetched, shellStatus: existing.shellStatus });
-            } else {
-                allTerminals.value.push(fetched);
+            } else if (!closedIds.has(fetched.id)) {
+                addTerminal(fetched);
             }
         }
     };
@@ -41,21 +49,16 @@ export const useTerminalStore = defineStore("terminal", () => {
 
         const infoResult = await commands.terminalGetOneInfo(created.id);
 
+        if (closedIds.has(created.id)) return;
+
         if (infoResult.status === "error") {
             notify.error(t("action.load.error", { type: t("terminal.singular") }), { error: infoResult.error });
             return;
         }
 
-        const info = infoResult.data;
-        const pendingStatus = pendingShellStatuses.get(created.id);
-        if (pendingStatus !== undefined) {
-            info.shellStatus = pendingStatus;
-            pendingShellStatuses.delete(created.id);
-        }
-
         if (allTerminals.value.some((x) => x.id === created.id)) return;
 
-        allTerminals.value.push(info);
+        addTerminal(infoResult.data);
 
         if (created.jumpInto && created.projectId === selectedProject.value.id) {
             navigateTo({ name: "index-project-id-terminal-terminalId", params: { id: selectedProject.value.id, terminalId: created.id } });
@@ -64,6 +67,8 @@ export const useTerminalStore = defineStore("terminal", () => {
 
     const updated = async (updated: TerminalUpdatedEventData) => {
         const infoResult = await commands.terminalGetOneInfo(updated.id);
+
+        if (closedIds.has(updated.id)) return;
 
         if (infoResult.status === "error") {
             notify.error(t("action.load.error", { type: t("terminal.singular") }), { error: infoResult.error });
@@ -93,6 +98,7 @@ export const useTerminalStore = defineStore("terminal", () => {
     };
 
     const closed = async (id: string) => {
+        closedIds.add(id);
         pendingShellStatuses.delete(id);
         allTerminals.value = allTerminals.value.filter((x) => x.id !== id);
     };

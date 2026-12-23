@@ -10,7 +10,7 @@
 
 <script setup lang="ts">
 const visibility = defineModel<PlaceholderVisibility>({ required: true });
-const projectId = defineModel<string | null>("projectId", { required: true });
+const projectId = defineModel<string | null | undefined>("projectId");
 
 const { t } = useI18n();
 const projectStore = useProjectStore();

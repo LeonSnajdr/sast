@@ -6,11 +6,10 @@ use crate::task_set::task::{task_set_task_repository, task_set_task_service};
 use crate::task_set::task_set_contracts::{TaskSetContract, TaskSetCreateContract, TaskSetInfoContract, TaskSetUpdateContract};
 use crate::task_set::task_set_models::{TaskSetModel, TaskSetUpdateModel};
 use crate::task_set::task_set_repository;
-use crate::terminal::terminal_enums::TerminalShellStatus;
 use crate::terminal::terminal_filters::TerminalFilter;
 use crate::terminal::terminal_service;
 use chrono::Utc;
-use tauri::AppHandle;
+use std::future::Future;
 use uuid::Uuid;
 
 pub async fn create(task_set_create_contract: TaskSetCreateContract) -> Result<Uuid> {
@@ -76,61 +75,61 @@ pub async fn delete_one(id: Uuid) -> Result<()> {
 	Ok(())
 }
 
-pub async fn start_one(app_handle: AppHandle, project_id: Uuid, task_set_id: Uuid) -> Result<()> {
+pub async fn start_one(project_id: Uuid, task_set_id: Uuid) -> Result<()> {
 	let task_set_task_infos = task_set_task_repository::get_all_info(task_set_id).await?;
 
-	let session_id = task_set_session_service::start(&app_handle, &project_id, &task_set_id, &task_set_task_infos, TaskSetSessionKind::Start).await?;
+	let session_id = task_set_session_service::start(&project_id, &task_set_id, &task_set_task_infos, TaskSetSessionKind::Start).await?;
 
-	for task_set_task_info in task_set_task_infos {
-		task_set_session_service::start_task(&app_handle, &session_id, &task_set_task_info.task_id).await?;
+	let result = async {
+		for task_set_task_info in task_set_task_infos {
+			let start = start_task_set_task(&project_id, &session_id, &task_set_task_info);
 
-		let successful = start_task_set_task(&app_handle, &project_id, &task_set_task_info).await?;
-
-		if !successful {
-			task_set_session_service::finish_task(&app_handle, &session_id, &task_set_task_info.task_id, TaskSetSessionTaskStatus::Failed).await?;
-			break;
+			if !run_session_task(&session_id, &task_set_task_info.task_id, start).await? {
+				break;
+			}
 		}
 
-		task_set_session_service::finish_task(&app_handle, &session_id, &task_set_task_info.task_id, TaskSetSessionTaskStatus::Completed).await?;
+		Ok(())
 	}
+	.await;
 
-	task_set_session_service::finish(&app_handle, &session_id).await?;
+	task_set_session_service::finish(&session_id).await?;
+
+	result
+}
+
+pub async fn restart_one(project_id: Uuid, task_set_id: Uuid) -> Result<()> {
+	let task_set_task_infos = task_set_task_repository::get_all_info(task_set_id).await?;
+
+	let session_id = task_set_session_service::start(&project_id, &task_set_id, &task_set_task_infos, TaskSetSessionKind::Restart).await?;
+
+	restart_tasks(&project_id, &session_id, &task_set_task_infos).await?;
 
 	Ok(())
 }
 
-pub async fn restart_one(app_handle: AppHandle, project_id: Uuid, task_set_id: Uuid) -> Result<()> {
+pub async fn restart_one_failed(project_id: Uuid, task_set_id: Uuid) -> Result<()> {
 	let task_set_task_infos = task_set_task_repository::get_all_info(task_set_id).await?;
 
-	let session_id = task_set_session_service::start(&app_handle, &project_id, &task_set_id, &task_set_task_infos, TaskSetSessionKind::Restart).await?;
-
-	restart_tasks(&app_handle, &project_id, &session_id, &task_set_task_infos).await?;
-
-	Ok(())
-}
-
-pub async fn restart_one_failed(app_handle: AppHandle, project_id: Uuid, task_set_id: Uuid) -> Result<()> {
-	let task_set_task_infos = task_set_task_repository::get_all_info(task_set_id).await?;
-
-	let failed_task_id = task_set_session_service::get_failed_task_id(&task_set_id).await?.ok_or(Error::NotExists)?;
+	let resume_task_id = task_set_session_service::get_resume_task_id(&task_set_id).await?.ok_or(Error::NotExists)?;
 
 	let resume_index = task_set_task_infos
 		.iter()
-		.position(|task_set_task| task_set_task.task_id == failed_task_id)
+		.position(|task_set_task| task_set_task.task_id == resume_task_id)
 		.ok_or(Error::NotExists)?;
 
-	let session_id = task_set_session_service::start(&app_handle, &project_id, &task_set_id, &task_set_task_infos, TaskSetSessionKind::RestartFailed).await?;
+	let session_id = task_set_session_service::start(&project_id, &task_set_id, &task_set_task_infos, TaskSetSessionKind::RestartFailed).await?;
 
 	for task_set_task_info in task_set_task_infos[..resume_index].iter() {
-		task_set_session_service::finish_task(&app_handle, &session_id, &task_set_task_info.task_id, TaskSetSessionTaskStatus::Reused).await?;
+		task_set_session_service::finish_task(&session_id, &task_set_task_info.task_id, TaskSetSessionTaskStatus::Reused).await?;
 	}
 
-	restart_tasks(&app_handle, &project_id, &session_id, &task_set_task_infos[resume_index..]).await?;
+	restart_tasks(&project_id, &session_id, &task_set_task_infos[resume_index..]).await?;
 
 	Ok(())
 }
 
-async fn restart_tasks(app_handle: &AppHandle, project_id: &Uuid, session_id: &Uuid, task_set_task_infos: &[TaskSetTaskInfoModel]) -> Result<()> {
+async fn restart_tasks(project_id: &Uuid, session_id: &Uuid, task_set_task_infos: &[TaskSetTaskInfoModel]) -> Result<()> {
 	let task_ids = task_set_task_infos.iter().map(|task_set_task| task_set_task.task_id).collect::<Vec<Uuid>>();
 
 	let filter = TerminalFilter {
@@ -138,54 +137,76 @@ async fn restart_tasks(app_handle: &AppHandle, project_id: &Uuid, session_id: &U
 		..TerminalFilter::default()
 	};
 
-	terminal_service::restart_schedule(&filter).await?;
+	terminal_service::restart_schedule(&filter).await;
 
-	for task_set_task_info in task_set_task_infos.iter() {
-		task_set_session_service::start_task(app_handle, session_id, &task_set_task_info.task_id).await?;
+	let result = async {
+		for task_set_task_info in task_set_task_infos {
+			let task_filter = TerminalFilter {
+				task_ids: Some(vec![task_set_task_info.task_id]),
+				..TerminalFilter::default()
+			};
 
-		let task_filter = TerminalFilter {
-			task_ids: Some(vec![task_set_task_info.task_id]),
-			..TerminalFilter::default()
-		};
+			let restart = async {
+				match restart_task_set_task(&task_filter, task_set_task_info).await {
+					Err(Error::NotExists) => start_task_set_task(project_id, session_id, task_set_task_info).await,
+					result => result,
+				}
+			};
 
-		let is_terminal_existing = terminal_service::get_is_existing(&task_filter).await;
-
-		let successful = if is_terminal_existing {
-			restart_task_set_task(&task_filter, task_set_task_info).await?
-		} else {
-			start_task_set_task(app_handle, project_id, task_set_task_info).await?
-		};
-
-		if !successful {
-			task_set_session_service::finish_task(app_handle, session_id, &task_set_task_info.task_id, TaskSetSessionTaskStatus::Failed).await?;
-			break;
+			if !run_session_task(session_id, &task_set_task_info.task_id, restart).await? {
+				break;
+			}
 		}
 
-		task_set_session_service::finish_task(app_handle, session_id, &task_set_task_info.task_id, TaskSetSessionTaskStatus::Completed).await?;
+		Ok(())
 	}
+	.await;
 
-	let restarting_filter = TerminalFilter {
-		shell_status: Some(vec![TerminalShellStatus::Restarting]),
-		..filter
-	};
+	terminal_service::close_restarting(&filter).await;
+	task_set_session_service::finish(session_id).await?;
 
-	terminal_service::close_many(&restarting_filter).await?;
-	task_set_session_service::finish(app_handle, session_id).await?;
-
-	Ok(())
+	result
 }
 
-async fn start_task_set_task(app_handle: &AppHandle, project_id: &Uuid, task_set_task_info: &TaskSetTaskInfoModel) -> Result<bool> {
-	let app_handle_clone = app_handle.clone();
+async fn run_session_task(session_id: &Uuid, task_id: &Uuid, run: impl Future<Output = Result<bool>>) -> Result<bool> {
+	if task_set_session_service::is_cancelled(session_id).await? {
+		return Ok(false);
+	}
+
+	task_set_session_service::start_task(session_id, task_id).await?;
+
+	let mut result = run.await;
+
+	// Errors are expected once the terminal was closed by stopping the task set
+	if task_set_session_service::is_cancelled(session_id).await? {
+		result = Ok(false);
+	}
+
+	let status = match result {
+		Ok(true) => TaskSetSessionTaskStatus::Completed,
+		_ => TaskSetSessionTaskStatus::Failed,
+	};
+	task_set_session_service::finish_task(session_id, task_id, status).await?;
+
+	result
+}
+
+async fn start_task_set_task(project_id: &Uuid, session_id: &Uuid, task_set_task_info: &TaskSetTaskInfoModel) -> Result<bool> {
 	let create_contract = task_set_task_service::build_terminal_create_contract(project_id.clone(), &task_set_task_info).await?;
 	let spawn_contract = task_set_task_service::build_shell_spawn_contract(&task_set_task_info).await?;
 
+	let terminal_id = terminal_service::create(create_contract, None).await?;
+
+	// Stopping closes the terminals that exist, this one was possibly created afterwards
+	if task_set_session_service::is_cancelled(session_id).await? {
+		terminal_service::close(terminal_id).await;
+		return Ok(false);
+	}
+
 	if task_set_task_info.blocking {
-		terminal_service::create_blocking(app_handle_clone, create_contract, spawn_contract).await
+		terminal_service::start_blocking(terminal_id, spawn_contract).await
 	} else {
-		terminal_service::create(app_handle_clone, create_contract, Some(spawn_contract))
-			.await
-			.map(|_| true)
+		terminal_service::start(terminal_id, spawn_contract).await.map(|_| true)
 	}
 }
 
@@ -203,14 +224,14 @@ async fn restart_task_set_task(filter: &TerminalFilter, task_set_task_info: &Tas
 pub async fn stop_one(task_set_id: Uuid) -> Result<()> {
 	let task_set_tasks = task_set_task_repository::get_all(task_set_id).await?;
 
-	for task_set_task in task_set_tasks {
-		let filter = TerminalFilter {
-			task_ids: Some(vec![task_set_task.task_id]),
-			..TerminalFilter::default()
-		};
+	task_set_session_service::cancel(&task_set_id).await;
 
-		terminal_service::close_first(&filter).await?
-	}
+	let filter = TerminalFilter {
+		task_ids: Some(task_set_tasks.iter().map(|task_set_task| task_set_task.task_id).collect()),
+		..TerminalFilter::default()
+	};
+
+	terminal_service::close_many(&filter).await;
 
 	Ok(())
 }

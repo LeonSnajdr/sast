@@ -1,5 +1,5 @@
 <template>
-    <VContainer class="fill-height" maxWidth="800">
+    <VContainer class="fill-height d-flex align-center flex-wrap" maxWidth="800">
         <VRowSingle>
             <SettingPresentationFieldLanguage v-model="setting.presentationLanguage" />
             <SettingPresentationFieldTheme v-model="setting.presentationTheme" />

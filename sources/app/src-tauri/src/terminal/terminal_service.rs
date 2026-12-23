@@ -3,152 +3,154 @@ use crate::task::task_service;
 use crate::task_set::task_set_service;
 use crate::terminal::shell::shell_contracts::{ShellSizeContract, ShellSpawnContract};
 use crate::terminal::shell::shell_enums::ShellKillReason;
+use crate::terminal::terminal_actor::{OutputSubscriber, Terminal};
 use crate::terminal::terminal_contracts::{TerminalCreateContract, TerminalInfoContract, TerminalOpenContract, TerminalRestartContract};
-use crate::terminal::terminal_enums::TerminalShellStatus;
 use crate::terminal::terminal_filters::TerminalFilter;
-use crate::terminal::{terminal_repository, Terminal};
-use tauri::AppHandle;
-use uuid::Uuid;
 use crate::terminal::terminal_models::TerminalInfoModel;
+use crate::terminal::terminal_repository;
+use std::future::Future;
+use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::task::JoinSet;
+use uuid::Uuid;
 
-pub async fn create(app_handle: AppHandle, create_contract: TerminalCreateContract, spawn_contract: Option<ShellSpawnContract>) -> Result<Uuid> {
-	let terminal = Terminal::create(app_handle, create_contract).await?;
+static PAGE_LOAD: AtomicU64 = AtomicU64::new(0);
+
+pub async fn create(create_contract: TerminalCreateContract, spawn_contract: Option<ShellSpawnContract>) -> Result<Uuid> {
+	let terminal = Terminal::create(create_contract).await?;
 
 	if let Some(spawn_contract) = spawn_contract {
-		terminal.shell_spawn(spawn_contract).await;
+		terminal.start(spawn_contract).await?;
 	}
 
 	Ok(terminal.id)
 }
 
-pub async fn create_blocking(app_handle: AppHandle, create_contract: TerminalCreateContract, spawn_contract: ShellSpawnContract) -> Result<bool> {
-	let terminal = Terminal::create(app_handle, create_contract).await?;
-
-	terminal.shell_spawn_blocking(spawn_contract).await
-}
-
-pub async fn get_one_open(id: Uuid) -> Result<TerminalOpenContract> {
-	let open_model = terminal_repository::get_one_open(&id).await?;
-
-	let open_contract = TerminalOpenContract::from(open_model);
-
-	Ok(open_contract)
-}
-
-pub async fn replace_history(id: Uuid, history: String) -> Result<()> {
+pub async fn start(id: Uuid, spawn_contract: ShellSpawnContract) -> Result<()> {
 	let terminal = terminal_repository::get_one(&id).await?;
 
-	terminal.replace_history(history).await?;
-
-	Ok(())
+	terminal.start(spawn_contract).await
 }
 
-pub async fn close(id: Uuid) -> Result<()> {
+pub async fn start_blocking(id: Uuid, spawn_contract: ShellSpawnContract) -> Result<bool> {
 	let terminal = terminal_repository::get_one(&id).await?;
 
-	terminal.close().await?;
+	run(&terminal, spawn_contract).await
+}
 
-	Ok(())
+pub async fn attach(id: Uuid, subscriber_id: u32, subscriber: OutputSubscriber) -> Result<TerminalOpenContract> {
+	let page_load = PAGE_LOAD.load(Ordering::SeqCst);
+	let terminal = terminal_repository::get_one(&id).await?;
+
+	let open_model = terminal.attach(subscriber_id, page_load, subscriber).await?;
+
+	// The page was possibly reloaded in the meantime
+	let _ = terminal.detach_old_pages(PAGE_LOAD.load(Ordering::SeqCst)).await;
+
+	Ok(TerminalOpenContract::from(open_model))
+}
+
+pub async fn detach(id: Uuid, subscriber_id: u32) -> Result<()> {
+	let terminal = terminal_repository::get_one(&id).await?;
+
+	terminal.detach(subscriber_id).await
+}
+
+/// A reloaded page cannot detach itself
+pub fn page_loaded() {
+	let page_load = PAGE_LOAD.fetch_add(1, Ordering::SeqCst) + 1;
+
+	tauri::async_runtime::spawn(async move {
+		for terminal in terminal_repository::get_many(&TerminalFilter::default()).await {
+			let _ = terminal.detach_old_pages(page_load).await;
+		}
+	});
+}
+
+pub async fn acknowledge_output(id: Uuid, subscriber_id: u32, len: usize) -> Result<()> {
+	let terminal = terminal_repository::get_one(&id).await?;
+
+	terminal.acknowledge_output(subscriber_id, len).await
+}
+
+pub async fn close(id: Uuid) {
+	if let Ok(terminal) = terminal_repository::get_one(&id).await {
+		terminal.close().await;
+	}
 }
 
 pub async fn shell_write(id: Uuid, data: String) -> Result<()> {
 	let terminal = terminal_repository::get_one(&id).await?;
 
-	terminal.shell_write(data).await;
-
-	Ok(())
+	terminal.write(data).await
 }
 
 pub async fn shell_resize(id: Uuid, resize_contract: ShellSizeContract) -> Result<()> {
 	let terminal = terminal_repository::get_one(&id).await?;
 
-	terminal.shell_resize(resize_contract).await;
-
-	Ok(())
+	terminal.resize(resize_contract).await
 }
 
-pub async fn close_first(filter: &TerminalFilter) -> Result<()> {
-	let terminal = terminal_repository::get_first(filter).await;
-
-	if let Some(terminal) = terminal {
-		terminal.close().await?;
+pub async fn close_first(filter: &TerminalFilter) {
+	if let Some(terminal) = terminal_repository::get_first(filter).await {
+		terminal.close().await;
 	}
-
-	Ok(())
 }
 
-pub async fn close_many(filter: &TerminalFilter) -> Result<()> {
-	let terminals = terminal_repository::get_many(filter).await?;
-
-	for terminal in terminals {
-		terminal.close().await?;
-	}
-
-	Ok(())
+pub async fn close_many(filter: &TerminalFilter) {
+	for_each(filter, |terminal| async move { terminal.close().await }).await;
 }
 
-pub async fn restart_schedule(filter: &TerminalFilter) -> Result<()> {
-	let terminals = terminal_repository::get_many(filter).await?;
+pub async fn close_restarting(filter: &TerminalFilter) {
+	for_each(filter, |terminal| async move { terminal.close_restarting().await }).await;
+}
 
-	for terminal in terminals {
-		terminal.shell_kill(ShellKillReason::Restart).await;
+pub async fn restart_schedule(filter: &TerminalFilter) {
+	for_each(filter, |terminal| async move { terminal.kill(ShellKillReason::Restart).await }).await;
+}
 
-		/*
-		This is needed if the shell already crashed before the restart. This should be reworked but is fine for now.
-		The status update is never sent to the client it's just for internal cleanup later on
-		 */
-		*terminal.shell_status.write().await = TerminalShellStatus::Restarting;
-	}
+async fn for_each<F: Future<Output = ()> + Send + 'static>(filter: &TerminalFilter, action: impl Fn(Terminal) -> F) {
+	let actions: JoinSet<_> = terminal_repository::get_many(filter).await.into_iter().map(action).collect();
 
-	Ok(())
+	actions.join_all().await;
 }
 
 pub async fn restart_first_blocking(filter: &TerminalFilter, restart_contract: TerminalRestartContract, spawn_contract: ShellSpawnContract) -> Result<bool> {
-	let terminal = terminal_repository::get_first(filter).await;
+	let terminal = terminal_repository::get_first(filter).await.ok_or(Error::NotExists)?;
 
-	if let Some(terminal) = terminal {
-		terminal.update(restart_contract).await?;
-		return terminal.shell_restart_blocking(spawn_contract).await;
-	}
-
-	Ok(true)
+	terminal.update(restart_contract).await?;
+	run(&terminal, spawn_contract).await
 }
 
 pub async fn restart_first(filter: &TerminalFilter, restart_contract: TerminalRestartContract, spawn_contract: ShellSpawnContract) -> Result<()> {
-	let terminal = terminal_repository::get_first(filter).await;
+	let terminal = terminal_repository::get_first(filter).await.ok_or(Error::NotExists)?;
 
-	if let Some(terminal) = terminal {
-		terminal.update(restart_contract).await?;
-		terminal.shell_restart(spawn_contract).await;
-	}
-
-	Ok(())
+	terminal.update(restart_contract).await?;
+	terminal.start(spawn_contract).await
 }
 
-pub async fn get_is_existing(filter: &TerminalFilter) -> bool {
-	terminal_repository::get_is_existing(filter).await
+async fn run(terminal: &Terminal, spawn_contract: ShellSpawnContract) -> Result<bool> {
+	let reason = terminal.run(spawn_contract).await?;
+
+	Ok(matches!(reason, ShellKillReason::Success))
 }
 
 pub async fn get_one_info(id: &Uuid) -> Result<TerminalInfoContract> {
 	let terminal = terminal_repository::get_one_info(id).await?;
-	let contract = to_info_contract(terminal).await?;
-	
-	Ok(contract)
+
+	to_info_contract(terminal).await
 }
 
 pub async fn get_many_info(filter: &TerminalFilter) -> Result<Vec<TerminalInfoContract>> {
-	let terminals = terminal_repository::get_many_info(filter).await?;
 	let mut terminal_infos = Vec::new();
 
-	for terminal in terminals {
-		let contract = to_info_contract(terminal).await?;
-		terminal_infos.push(contract);
+	for terminal in terminal_repository::get_many_info(filter).await {
+		terminal_infos.push(to_info_contract(terminal).await?);
 	}
 
 	Ok(terminal_infos)
 }
 
-pub async fn to_info_contract(terminal: TerminalInfoModel) -> Result<TerminalInfoContract> {
+async fn to_info_contract(terminal: TerminalInfoModel) -> Result<TerminalInfoContract> {
 	let task = match terminal.task_id {
 		Some(task_id) => Some(task_service::get_one_info(task_id).await?),
 		None => None,
@@ -159,7 +161,5 @@ pub async fn to_info_contract(terminal: TerminalInfoModel) -> Result<TerminalInf
 		None => None,
 	};
 
-	let contract = TerminalInfoContract::from(terminal, task, task_set);
-	
-	Ok(contract)
+	Ok(TerminalInfoContract::from(terminal, task, task_set))
 }

@@ -25,13 +25,13 @@ const start = async () => {
 
     const startResult = await commands.taskStartOne(props.task.projectId, props.task.id);
 
+    isStarting.value = false;
+
     if (startResult.status === "error") {
         notify.error(t("action.start.error", { type: t("task.singular"), name: props.task.name }), { error: startResult.error });
         return;
     }
 
     notify.success(t("action.start.success", { type: t("task.singular"), name: props.task.name }));
-
-    isStarting.value = false;
 };
 </script>

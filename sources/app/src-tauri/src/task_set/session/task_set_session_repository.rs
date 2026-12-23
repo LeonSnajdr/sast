@@ -1,12 +1,12 @@
 use crate::prelude::*;
 use crate::task_set::session::task_set_session_filters::TaskSetSessionFilter;
 use crate::task_set::session::task_set_session_models::{TaskSetSessionInfoModel, TaskSetSessionModel, TaskSetSessionTaskInfoModel};
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-static STATE: Lazy<RwLock<Vec<Arc<TaskSetSessionModel>>>> = Lazy::new(|| RwLock::new(Vec::new()));
+static STATE: LazyLock<RwLock<Vec<Arc<TaskSetSessionModel>>>> = LazyLock::new(|| RwLock::new(Vec::new()));
 
 pub async fn create(task_set_session: TaskSetSessionModel) -> Result<Arc<TaskSetSessionModel>> {
 	let session_arc = Arc::new(task_set_session);
@@ -29,6 +29,12 @@ pub async fn get_last(task_set_id: &Uuid) -> Result<Option<Arc<TaskSetSessionMod
 	let session = sessions.iter().rev().find(|&s| s.task_set_id == *task_set_id).cloned();
 
 	Ok(session)
+}
+
+pub async fn get_many(task_set_id: &Uuid) -> Vec<Arc<TaskSetSessionModel>> {
+	let sessions = STATE.read().await;
+
+	sessions.iter().filter(|session| session.task_set_id == *task_set_id).cloned().collect()
 }
 
 pub async fn get_many_info(filter: &TaskSetSessionFilter) -> Result<Vec<TaskSetSessionInfoModel>> {

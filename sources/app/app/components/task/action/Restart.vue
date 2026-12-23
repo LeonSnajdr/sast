@@ -25,13 +25,13 @@ const restart = async () => {
 
     const restartResult = await commands.taskRestartOne(props.task.id);
 
+    isRestarting.value = false;
+
     if (restartResult.status === "error") {
         notify.error(t("action.restart.error", { type: t("task.singular"), name: props.task.name }), { error: restartResult.error });
         return;
     }
 
     notify.success(t("action.restart.success", { type: t("task.singular"), name: props.task.name }));
-
-    isRestarting.value = false;
 };
 </script>

@@ -25,13 +25,13 @@ const stop = async () => {
 
     const stopResult = await commands.taskStopOne(props.task.id);
 
+    isStopping.value = false;
+
     if (stopResult.status === "error") {
         notify.error(t("action.stop.error", { type: t("task.singular"), name: props.task.name }), { error: stopResult.error });
         return;
     }
 
     notify.success(t("action.stop.success", { type: t("task.singular"), name: props.task.name }));
-
-    isStopping.value = false;
 };
 </script>

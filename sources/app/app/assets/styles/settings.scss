@@ -2,27 +2,20 @@
     // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/styles/settings/_variables.scss
     $container-max-widths: ("xs": null, "sm": null, "md": null, "lg": null, "xl": null, "xxl": null),
     $grid-gutter: 16px,
+    // Same as display.thresholds in vuetify.config.ts
+    $grid-breakpoints: ("md": 960px, "lg": 1280px, "xl": 1920px, "xxl": 2560px),
     $typography: (
-        "subtitle-1": (
-            text-transform: uppercase,
-            weight: bold
+        "title-large": (
+            "size": 1.25rem,
+            "weight": 500,
+            "line-height": 1.6,
+            "letter-spacing": 0.0125em
         ),
-        "subtitle-2": (
-            text-transform: uppercase,
-            weight: bold
-        ),
-        "caption-2": (
-            "size": 0.6rem,
-            "weight": 400,
-            "line-height": 1.25rem,
-            "letter-spacing": 0.0333333333em,
-            "font-family": "Nunito",
-            "text-transform": none
+        "body-small": (
+            "line-height": 1.667
         )
     ),
 
-    // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VApp/_variables.scss
-    $application-background: rgb(var(--v-theme-background)),
     // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VList/_variables.scss
     $list-item-icon-margin-start: 8px,
     $list-item-icon-margin-end: 8px,
@@ -30,12 +23,12 @@
     $list-item-avatar-margin-start: 8px,
     $list-item-one-line-min-height: 38px,
     $list-item-padding: 4px 8px,
+    $list-item-title-letter-spacing: 0.009375em,
     $list-item-action-spacer-width: 4px,
     $list-item-action-margin-start: 2px,
     $list-item-action-margin-end: 2px,
 
     // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VCard/_variables.scss
-    $card-title-font-size: 26px,
     $card-title-padding: 16px,
     $card-actions-padding: 0px 16px 16px 16px,
     $card-subtitle-opacity: 1,
@@ -47,18 +40,14 @@
     //https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VTooltip/_variables.scss
     $tooltip-transition-enter-duration: 50ms,
     $tooltip-transition-leave-duration: 0ms,
+    $tooltip-padding: 2px 8px,
+    $tooltip-font-size: 0.775rem,
 
     //https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VNavigationDrawer/_variables.scss
     $navigation-drawer-transition-duration: 500ms,
 
-    //https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VPagination/_variables.scss
-    $pagination-item-margin: 2px,
-
     // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VTable/_variables.scss
     $table-header-height: 68px,
-
-    // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VInfiniteScroll/_variables.scss
-    $infinite-scroll-side-padding: 0px,
 
     // https://vuetifyjs.com/en/api/v-badge/#sass
     $badge-min-width: 1rem,
@@ -66,26 +55,46 @@
     $badge-font-size: 0.6rem,
     $badge-padding: 4px 4px,
 
-    // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VBanner/_variables.scss
-    $banner-prepend-margin-end: 12px,
-
     // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VTabs/_variables.scss
     $tab-min-width: 48px,
-
-    // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VChipGroup/_variables.scss
-    $chip-group-margin: 2px 4px 2px 0,
 
     // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VChip/_variables.scss
     $chip-border-radius: 16px,
     $chip-density: ("default": 0, "comfortable": -2, "compact": -3),
-    // https: //github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VTooltip/_variables.scss
-    $tooltip-padding: 2px 8px,
-    $tooltip-font-size: 0.775rem,
 
     // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VAlert/_variables.scss
     $alert-border-opacity: 1,
 
     //https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VBtn/_variables.scss
     $button-density: ("default": -2, "comfortable": -3, "compact": -4),
-    $button-font-size: 0.8rem
+    $button-font-size: 0.8rem,
+    $button-text-letter-spacing: 0.0892857143em,
+
+    // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VIconBtn/_variables.scss
+    $icon-btn-sizes: (
+        "x-small": 24px,
+        "small": 28px,
+        "default": 32px,
+        "large": 36px,
+        "x-large": 40px
+    ),
+    $icon-btn-icon-sizes: (
+        "x-small": 12px,
+        "small": 16px,
+        "default": 20px,
+        "large": 24px,
+        "x-large": 28px
+    ),
+
+    // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VSystemBar/_variables.scss
+    $system-bar-font-size: 0.75rem,
+    $system-bar-font-weight: 400,
+    $system-bar-letter-spacing: 0.0333333333em,
+    $system-bar-line-height: 1.667,
+
+    // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/components/VEmptyState/_variables.scss
+    $empty-state-headline-font-size: 3.75rem,
+    $empty-state-headline-font-weight: 300,
+    $empty-state-headline-line-height: 1,
+    $empty-state-headline-mobile-font-size: 2.125rem
 );

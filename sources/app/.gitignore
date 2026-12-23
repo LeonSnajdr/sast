@@ -40,3 +40,7 @@ logs
 /src-tauri/gen/schemas
 /src-tauri/dev.db*
 
+
+# ConPTY, downloaded by build.rs
+/src-tauri/conpty/conpty.dll
+/src-tauri/conpty/OpenConsole.exe
