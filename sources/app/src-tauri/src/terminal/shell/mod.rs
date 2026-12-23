@@ -206,18 +206,33 @@ impl ShellProcess {
 	/// Kills what ignored `kill`. Windows needs nothing, closing the pseudo terminal already terminates its processes.
 	pub fn kill_forcefully(&self) {
 		#[cfg(unix)]
-		if let Some(session) = self.process_id {
-			let Ok(output) = std::process::Command::new("ps").args(["-A", "-o", "pid="]).output() else {
-				return;
-			};
-
-			// The shell leads its own session, background jobs belong to it as well
-			for process_id in String::from_utf8_lossy(&output.stdout).split_whitespace().filter_map(|id| id.parse().ok()) {
-				if unsafe { libc::getsid(process_id) } == session {
-					unsafe { libc::kill(process_id, libc::SIGKILL) };
-				}
-			}
+		for process_id in self.session_process_ids() {
+			unsafe { libc::kill(process_id, libc::SIGKILL) };
 		}
+	}
+
+	/// Whether processes outlive the pseudo terminal, on Windows they cannot
+	pub fn has_processes(&self) -> bool {
+		#[cfg(unix)]
+		return !self.session_process_ids().is_empty();
+
+		#[cfg(not(unix))]
+		return false;
+	}
+
+	/// The shell leads its own session, background jobs belong to it as well
+	#[cfg(unix)]
+	fn session_process_ids(&self) -> Vec<libc::pid_t> {
+		let Some(session) = self.process_id else { return Vec::new() };
+		let Ok(output) = std::process::Command::new("ps").args(["-A", "-o", "pid="]).output() else {
+			return Vec::new();
+		};
+
+		String::from_utf8_lossy(&output.stdout)
+			.split_whitespace()
+			.filter_map(|id| id.parse().ok())
+			.filter(|id| unsafe { libc::getsid(*id) } == session)
+			.collect()
 	}
 
 	/// Windows ends the processes that are still attached. The output ends once they are gone.
@@ -306,6 +321,13 @@ impl ShellProcess {
 		*bytes = rest;
 
 		text
+	}
+}
+
+impl Drop for ShellProcess {
+	fn drop(&mut self) {
+		// Lets the reader thread end
+		self.output_gate.set_paused(false);
 	}
 }
 

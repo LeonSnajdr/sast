@@ -44,8 +44,8 @@ pub async fn detach(id: Uuid, subscriber_id: u32) -> Result<()> {
 /// A reloaded page cannot detach itself
 pub async fn detach_all() -> Result<()> {
 	for terminal in terminal_repository::get_many(&TerminalFilter::default()).await {
-		// The terminal can be closed in the meantime
-		let _ = terminal.detach_all().await;
+		// Not one after the other, a busy terminal must not delay this until the new page attached
+		tokio::spawn(async move { terminal.detach_all().await });
 	}
 
 	Ok(())

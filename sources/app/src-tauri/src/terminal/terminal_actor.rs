@@ -8,7 +8,7 @@ use crate::terminal::terminal_events::{self, TerminalCreatedEventData, TerminalE
 use crate::terminal::terminal_models::{TerminalInfoModel, TerminalOpenModel};
 use crate::terminal::terminal_output::{OutputBuffer, OUTPUT_BUFFER_MAX_LEN};
 use crate::terminal::terminal_repository;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::sync::{mpsc, oneshot, watch};
 use uuid::Uuid;
 
@@ -17,6 +17,9 @@ const FORCE_KILL_DELAY: Duration = Duration::from_millis(500);
 
 /// Time for a killed shell and its processes to exit, more is not waited for
 const KILL_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Interval to check whether the processes of a killed shell are gone
+const EXIT_POLL_DELAY: Duration = Duration::from_millis(100);
 
 /// Background processes can keep the output open after the shell exited
 const DRAIN_TIMEOUT: Duration = Duration::from_secs(1);
@@ -263,6 +266,7 @@ struct RunningShell {
 	exit_reason: Option<ShellKillReason>,
 	output_ended: bool,
 	kill_reason: Option<ShellKillReason>,
+	kill_deadline: Option<Instant>,
 	kill_replies: Vec<oneshot::Sender<()>>,
 }
 
@@ -431,7 +435,7 @@ impl Actor {
 					shell.output_ended = true;
 
 					if shell.exit_reason.is_some() {
-						return self.shell_gone().await;
+						return self.output_ended(generation).await;
 					}
 				}
 			}
@@ -521,6 +525,7 @@ impl Actor {
 					exit_reason: None,
 					output_ended: false,
 					kill_reason: None,
+					kill_deadline: None,
 					kill_replies: Vec::new(),
 				});
 				self.update_output_paused();
@@ -562,22 +567,22 @@ impl Actor {
 		shell.kill_reason = Some(reason);
 		let generation = shell.generation;
 
-		// The rest of the output is read without waiting for the subscribers
-		shell.process.set_output_paused(false);
-
 		if shell.exit_reason.is_some() {
 			return;
 		}
 
+		let kill_delay = if shell.force_kill { FORCE_KILL_DELAY } else { Duration::ZERO };
+		shell.kill_deadline = Some(Instant::now() + kill_delay + KILL_TIMEOUT);
+
 		if shell.force_kill {
 			// ctrl+c lets the running command clean up
 			shell.process.write(vec![3]);
-			self.send_later(FORCE_KILL_DELAY, Message::ForceKill { generation });
-			self.send_later(FORCE_KILL_DELAY + KILL_TIMEOUT, Message::KillTimeout { generation });
+			self.send_later(kill_delay, Message::ForceKill { generation });
 		} else {
 			shell.process.kill();
-			self.send_later(KILL_TIMEOUT, Message::KillTimeout { generation });
 		}
+
+		self.send_later(kill_delay + KILL_TIMEOUT, Message::KillTimeout { generation });
 	}
 
 	fn send_later(&self, delay: Duration, message: Message) {
@@ -610,7 +615,8 @@ impl Actor {
 			return;
 		};
 
-		if shell.kill_reason.is_some() || shell.exit_reason.is_some() {
+		// The rest of the output of an exited shell is read without waiting
+		if shell.exit_reason.is_some() && shell.kill_reason.is_none() {
 			return;
 		}
 
@@ -651,22 +657,37 @@ impl Actor {
 		shell.exit_reason = Some(reason);
 		let output_ended = shell.output_ended;
 
-		let drain_timeout = match shell.kill_reason {
-			// A restart must not overlap with the killed processes, they hold ports and files
-			Some(_) => KILL_TIMEOUT,
-			None => DRAIN_TIMEOUT,
-		};
+		// A restart must not overlap with the killed processes, they hold ports and files
+		let kill_time_left = shell.kill_deadline.map(|deadline| deadline.saturating_duration_since(Instant::now()));
+		let drain_timeout = kill_time_left.unwrap_or_default().max(DRAIN_TIMEOUT);
 
-		shell.process.set_output_paused(false);
-		shell.process.close_pty();
-
-		if output_ended {
-			return self.shell_gone().await;
+		if shell.kill_reason.is_none() {
+			shell.output_paused = false;
+			shell.process.set_output_paused(false);
 		}
+		shell.process.close_pty();
 
 		self.send_later(drain_timeout, Message::DrainTimeout { generation });
 
+		if output_ended {
+			return self.output_ended(generation).await;
+		}
+
 		Flow::Continue
+	}
+
+	/// Waits for killed processes that redirected their output, the drain timeout ends the waiting
+	async fn output_ended(&mut self, generation: ShellGeneration) -> Flow {
+		let is_waiting = self
+			.shell_of(generation)
+			.is_some_and(|shell| shell.kill_reason.is_some() && shell.process.has_processes());
+
+		if is_waiting {
+			self.send_later(EXIT_POLL_DELAY, Message::OutputEnded { generation });
+			return Flow::Continue;
+		}
+
+		self.shell_gone().await
 	}
 
 	/// The shell exited and its output is complete
@@ -953,6 +974,35 @@ mod tests {
 		terminal.close().await.unwrap();
 	}
 
+	#[cfg(unix)]
+	#[tokio::test]
+	async fn kills_processes_that_redirected_their_output() {
+		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
+		let pid_path = std::env::temp_dir().join(terminal.id.to_string());
+		let command = format!(
+			"sh -c 'trap \"\" HUP; echo $$ > {}; while :; do sleep 1; done' > /dev/null 2>&1 < /dev/null",
+			pid_path.display()
+		);
+		terminal.start(spawn_contract(&command, false)).await.unwrap();
+
+		let pid = loop {
+			match std::fs::read_to_string(&pid_path) {
+				Ok(pid) if pid.ends_with('\n') => break pid.trim().to_string(),
+				_ => tokio::time::sleep(Duration::from_millis(50)).await,
+			}
+		};
+		std::fs::remove_file(&pid_path).unwrap();
+		assert!(is_process_alive(&pid));
+
+		let start = Instant::now();
+		terminal.kill(ShellKillReason::Restart).await.unwrap();
+
+		assert!(!is_process_alive(&pid));
+		assert!(start.elapsed() < KILL_TIMEOUT + DRAIN_TIMEOUT);
+
+		terminal.close().await.unwrap();
+	}
+
 	#[tokio::test]
 	async fn pauses_the_shell_until_the_output_is_acknowledged() {
 		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
@@ -964,12 +1014,19 @@ mod tests {
 			async move { terminal.run(spawn_contract(FLOOD_COMMAND, false)).await.unwrap() }
 		});
 
-		assert!(tokio::time::timeout(Duration::from_secs(5), &mut run).await.is_err());
-		let paused_len = live_output.lock().unwrap().len();
-		assert!(paused_len > OUTPUT_PAUSE_LEN && paused_len < 2 * OUTPUT_PAUSE_LEN, "{paused_len}");
+		// The output stops growing once the shell is paused
+		let mut paused_len = 0;
+		loop {
+			assert!(tokio::time::timeout(Duration::from_secs(1), &mut run).await.is_err());
+			let len = live_output.lock().unwrap().len();
 
-		tokio::time::sleep(Duration::from_millis(500)).await;
-		assert_eq!(live_output.lock().unwrap().len(), paused_len);
+			if len > OUTPUT_PAUSE_LEN && len == paused_len {
+				break;
+			}
+
+			paused_len = len;
+		}
+		assert!(paused_len < 2 * OUTPUT_PAUSE_LEN);
 
 		// Without a subscriber nothing has to be acknowledged
 		terminal.detach(1).await.unwrap();

@@ -1,4 +1,5 @@
 use chrono::Utc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::AppHandle;
 use tauri_specta::Event;
@@ -90,6 +91,19 @@ pub async fn finish(app_handle: &AppHandle, session_id: &Uuid) -> Result<()> {
 	Ok(())
 }
 
+/// Running sessions of the task set start no further tasks
+pub async fn cancel(task_set_id: &Uuid) {
+	for session in task_set_session_repository::get_many(task_set_id).await {
+		session.cancelled.store(true, Ordering::SeqCst);
+	}
+}
+
+pub async fn is_cancelled(session_id: &Uuid) -> Result<bool> {
+	let session = task_set_session_repository::get_one(session_id).await?;
+
+	Ok(session.cancelled.load(Ordering::SeqCst))
+}
+
 fn build_session(project_id: Uuid, task_set_id: Uuid, task_set_tasks: Vec<TaskSetTaskInfoModel>, kind: TaskSetSessionKind) -> TaskSetSessionModel {
 	let tasks = build_session_tasks(task_set_tasks);
 
@@ -102,6 +116,7 @@ fn build_session(project_id: Uuid, task_set_id: Uuid, task_set_tasks: Vec<TaskSe
 		task_set_id,
 		status: Arc::new(RwLock::new(TaskSetSessionStatus::Running)),
 		tasks: Arc::new(RwLock::new(tasks)),
+		cancelled: AtomicBool::new(false),
 	}
 }
 

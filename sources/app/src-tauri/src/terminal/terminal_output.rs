@@ -111,9 +111,14 @@ impl OutputBuffer {
 		self.remember_modes(&dropped);
 	}
 
-	/// Finds DEC private modes, for example ESC [ ? 1049 h
+	/// Finds DEC private modes like ESC [ ? 1049 h, ESC c resets them
 	fn remember_modes(&mut self, dropped: &str) {
-		for sequence in dropped.split("\x1b[?").skip(1) {
+		for sequence in dropped.split('\x1b').skip(1) {
+			if sequence.starts_with('c') {
+				self.dropped_modes.clear();
+			}
+
+			let Some(sequence) = sequence.strip_prefix("[?") else { continue };
 			let Some(end) = sequence.find(|char: char| !char.is_ascii_digit() && char != ';') else {
 				continue;
 			};
@@ -193,7 +198,7 @@ mod tests {
 	fn keeps_the_modes_of_dropped_output() {
 		let mut buffer = OutputBuffer::new(size(80), SEGMENT_MAX_LEN + 10);
 
-		buffer.push_data("\x1b[?1049h\x1b[?25;2004h\x1b[?25l\x1b[?1$p");
+		buffer.push_data("\x1b[?1000h\x1bc\x1b[?1049h\x1b[?25;2004h\x1b[?25l\x1b[?1$p");
 		buffer.push_data(&"x".repeat(SEGMENT_MAX_LEN));
 		buffer.push_data("rest of line\nline");
 

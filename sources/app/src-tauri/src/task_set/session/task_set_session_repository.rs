@@ -31,6 +31,12 @@ pub async fn get_last(task_set_id: &Uuid) -> Result<Option<Arc<TaskSetSessionMod
 	Ok(session)
 }
 
+pub async fn get_many(task_set_id: &Uuid) -> Vec<Arc<TaskSetSessionModel>> {
+	let sessions = STATE.read().await;
+
+	sessions.iter().filter(|session| session.task_set_id == *task_set_id).cloned().collect()
+}
+
 pub async fn get_many_info(filter: &TaskSetSessionFilter) -> Result<Vec<TaskSetSessionInfoModel>> {
 	let sessions = STATE.read().await;
 
