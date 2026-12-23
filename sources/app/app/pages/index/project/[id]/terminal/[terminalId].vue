@@ -32,6 +32,8 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { platform } from "@tauri-apps/plugin-os";
 
 const ACKNOWLEDGE_LENGTH = 128 * 1024;
+// Changing the columns rewraps the whole history, which gets too slow for every frame
+const FLUENT_COLUMNS_MAX_LINES = 5000;
 
 const route = useRoute("index-project-id-terminal-terminalId");
 const terminalId = route.params.terminalId;
@@ -55,6 +57,7 @@ const searchOpen = ref(false);
 const searchQuery = ref("");
 
 let columnsResizable = true;
+let isSendingSize = false;
 
 let isUnmounted = false;
 const disposers: (() => void)[] = [];
@@ -179,10 +182,13 @@ onMounted(async () => {
         terminal.onData(writeToTerminal);
         if (!searchOpen.value) terminal.focus();
 
-        const resizeDebounced = lodDebounce(resizeTerminal, 100);
-        onDispose(() => resizeDebounced.cancel());
+        const resizeColumnsDebounced = lodDebounce(() => resizeTerminal(true), 100);
+        onDispose(() => resizeColumnsDebounced.cancel());
 
-        const resizeObserver = new ResizeObserver(resizeDebounced);
+        const resizeObserver = new ResizeObserver(() => {
+            resizeTerminal(terminal.buffer.normal.length <= FLUENT_COLUMNS_MAX_LINES);
+            resizeColumnsDebounced();
+        });
         resizeObserver.observe(termElement.value!);
         onDispose(() => resizeObserver.disconnect());
     });
@@ -208,25 +214,37 @@ const writeToTerminal = async (data: string) => {
     }
 };
 
-const resizeTerminal = async () => {
+const resizeTerminal = (withColumns: boolean) => {
     const dims = fitAddon.proposeDimensions();
 
     if (!dims || isUnmounted) return;
 
-    const cols = columnsResizable ? dims.cols : terminal.cols;
+    const cols = columnsResizable && withColumns ? dims.cols : terminal.cols;
 
     if (cols === terminal.cols && dims.rows === terminal.rows) return;
 
     terminal.resize(cols, dims.rows);
+    sendSize();
+};
 
-    const resizeResult = await commands.terminalShellResize(terminalId, {
-        cols: terminal.cols,
-        rows: terminal.rows
-    });
+// One after the other, parallel commands could arrive in the wrong order
+const sendSize = async () => {
+    if (isSendingSize) return;
 
-    if (resizeResult.status === "error") {
-        console.error("Error while resizing terminal");
-    }
+    isSendingSize = true;
+    let size;
+
+    do {
+        size = { cols: terminal.cols, rows: terminal.rows };
+        const resizeResult = await commands.terminalShellResize(terminalId, size);
+
+        if (resizeResult.status === "error") {
+            console.error("Error while resizing terminal");
+            break;
+        }
+    } while (size.cols !== terminal.cols || size.rows !== terminal.rows);
+
+    isSendingSize = false;
 };
 
 useHotkey("cmd+shift+f", () => (searchOpen.value = !!terminal), { inputs: true });
