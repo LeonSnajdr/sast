@@ -68,7 +68,10 @@ pub async fn start(
 pub async fn finish(app_handle: &AppHandle, session_id: &Uuid) -> Result<()> {
 	let session = task_set_session_repository::get_one(session_id).await?;
 
-	let mut status = TaskSetSessionStatus::Completed;
+	let mut status = match session.cancelled.load(Ordering::SeqCst) {
+		true => TaskSetSessionStatus::Failed,
+		false => TaskSetSessionStatus::Completed,
+	};
 	for task_session in session.tasks.write().await.iter_mut() {
 		let mut task_session_status = task_session.status.write().await;
 		let mut task_session_date_finished = task_session.date_finished.write().await;

@@ -30,8 +30,8 @@ const OUTPUT_PAUSE_LEN: usize = 2 * 1024 * 1024;
 /// The shell continues below this, has to be larger than what the frontend acknowledges at once
 const OUTPUT_RESUME_LEN: usize = 512 * 1024;
 
-/// Alternate screen, soft reset, cursor keys, cursor, mouse, focus events and bracketed paste
-const RESET_MODES: &str = "\x1b[?1049l\x1b[!p\x1b[?1l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1004l\x1b[?2004l";
+/// Alternate screen, soft reset, cursor keys, cursor, mouse, cursor blinking, focus events and bracketed paste
+const RESET_MODES: &str = "\x1b[?1049l\x1b[!p\x1b[?1l\x1b[?25h\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l\x1b[?1016l\x1b[?12l\x1b[?1004l\x1b[?2004l";
 
 /// Returns false once the subscriber is gone
 pub type OutputSubscriber = Box<dyn Fn(&str) -> bool + Send>;
@@ -67,13 +67,16 @@ enum Message {
 	Resize(ShellSizeContract),
 	Attach {
 		subscriber_id: u32,
+		page_load: u64,
 		subscriber: OutputSubscriber,
 		reply: oneshot::Sender<TerminalOpenModel>,
 	},
 	Detach {
 		subscriber_id: u32,
 	},
-	DetachAll,
+	DetachOldPages {
+		page_load: u64,
+	},
 	AcknowledgeOutput {
 		subscriber_id: u32,
 		len: usize,
@@ -215,9 +218,10 @@ impl Terminal {
 	}
 
 	/// Returns the output so far, the subscriber receives everything after it
-	pub async fn attach(&self, subscriber_id: u32, subscriber: OutputSubscriber) -> Result<TerminalOpenModel> {
+	pub async fn attach(&self, subscriber_id: u32, page_load: u64, subscriber: OutputSubscriber) -> Result<TerminalOpenModel> {
 		self.request(|reply| Message::Attach {
 			subscriber_id,
+			page_load,
 			subscriber,
 			reply,
 		})
@@ -228,8 +232,8 @@ impl Terminal {
 		self.send(Message::Detach { subscriber_id }).await
 	}
 
-	pub async fn detach_all(&self) -> Result<()> {
-		self.send(Message::DetachAll).await
+	pub async fn detach_old_pages(&self, page_load: u64) -> Result<()> {
+		self.send(Message::DetachOldPages { page_load }).await
 	}
 
 	pub async fn acknowledge_output(&self, subscriber_id: u32, len: usize) -> Result<()> {
@@ -253,6 +257,7 @@ fn default_name() -> String {
 
 struct Subscriber {
 	id: u32,
+	page_load: u64,
 	send: OutputSubscriber,
 	/// UTF-16 units that were sent but not processed yet
 	pending_len: usize,
@@ -267,6 +272,7 @@ struct RunningShell {
 	output_ended: bool,
 	kill_reason: Option<ShellKillReason>,
 	kill_deadline: Option<Instant>,
+	killed_forcefully: bool,
 	kill_replies: Vec<oneshot::Sender<()>>,
 }
 
@@ -393,6 +399,7 @@ impl Actor {
 			}
 			Message::Attach {
 				subscriber_id,
+				page_load,
 				subscriber,
 				reply,
 			} => {
@@ -405,6 +412,7 @@ impl Actor {
 				if reply.send(open_model).is_ok() {
 					self.subscribers.push(Subscriber {
 						id: subscriber_id,
+						page_load,
 						send: subscriber,
 						pending_len: 0,
 					});
@@ -414,8 +422,8 @@ impl Actor {
 				self.subscribers.retain(|subscriber| subscriber.id != subscriber_id);
 				self.update_output_paused();
 			}
-			Message::DetachAll => {
-				self.subscribers.clear();
+			Message::DetachOldPages { page_load } => {
+				self.subscribers.retain(|subscriber| subscriber.page_load >= page_load);
 				self.update_output_paused();
 			}
 			Message::AcknowledgeOutput { subscriber_id, len } => {
@@ -461,11 +469,15 @@ impl Actor {
 			}
 			Message::DrainTimeout { generation } => {
 				if let Some(shell) = self.shell_of(generation) {
-					if shell.kill_reason.is_some() {
-						shell.process.kill_forcefully();
+					if shell.kill_reason.is_none() || shell.killed_forcefully {
+						return self.shell_gone().await;
 					}
 
-					return self.shell_gone().await;
+					shell.killed_forcefully = true;
+					shell.process.kill_forcefully();
+					self.send_later(DRAIN_TIMEOUT, Message::DrainTimeout { generation });
+
+					return self.output_ended(generation).await;
 				}
 			}
 		}
@@ -526,6 +538,7 @@ impl Actor {
 					output_ended: false,
 					kill_reason: None,
 					kill_deadline: None,
+					killed_forcefully: false,
 					kill_replies: Vec::new(),
 				});
 				self.update_output_paused();
@@ -826,7 +839,7 @@ mod tests {
 	async fn keeps_a_successful_shell_with_its_output() {
 		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
 		let live_output = Arc::new(Mutex::new(String::new()));
-		terminal.attach(1, collect_output(&live_output)).await.unwrap();
+		terminal.attach(1, 0, collect_output(&live_output)).await.unwrap();
 
 		let reason = terminal.run(spawn_contract("echo sast-output", false)).await.unwrap();
 
@@ -835,7 +848,7 @@ mod tests {
 
 		assert!(live_output.lock().unwrap().contains("sast-output"));
 
-		let open_model = terminal.attach(2, Box::new(|_| true)).await.unwrap();
+		let open_model = terminal.attach(2, 0, Box::new(|_| true)).await.unwrap();
 		let history: String = open_model
 			.history
 			.iter()
@@ -897,7 +910,7 @@ mod tests {
 	async fn keeps_the_previous_output_above_a_restarted_shell() {
 		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
 		let live_output = Arc::new(Mutex::new(String::new()));
-		terminal.attach(1, collect_output(&live_output)).await.unwrap();
+		terminal.attach(1, 0, collect_output(&live_output)).await.unwrap();
 
 		terminal.run(spawn_contract("echo first", false)).await.unwrap();
 		terminal.run(spawn_contract("echo second", false)).await.unwrap();
@@ -953,7 +966,7 @@ mod tests {
 	async fn kills_the_processes_of_the_shell() {
 		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
 		let live_output = Arc::new(Mutex::new(String::new()));
-		terminal.attach(1, collect_output(&live_output)).await.unwrap();
+		terminal.attach(1, 0, collect_output(&live_output)).await.unwrap();
 		terminal.start(spawn_contract(STUBBORN_COMMAND, false)).await.unwrap();
 
 		let pid = loop {
@@ -1007,7 +1020,7 @@ mod tests {
 	async fn pauses_the_shell_until_the_output_is_acknowledged() {
 		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
 		let live_output = Arc::new(Mutex::new(String::new()));
-		terminal.attach(1, collect_output(&live_output)).await.unwrap();
+		terminal.attach(1, 0, collect_output(&live_output)).await.unwrap();
 
 		let mut run = tokio::spawn({
 			let terminal = terminal.clone();
@@ -1063,7 +1076,7 @@ mod tests {
 	async fn reports_a_shell_that_cannot_be_started() {
 		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
 		let live_output = Arc::new(Mutex::new(String::new()));
-		terminal.attach(1, collect_output(&live_output)).await.unwrap();
+		terminal.attach(1, 0, collect_output(&live_output)).await.unwrap();
 
 		// A NUL byte is rejected on every platform
 		let result = terminal.start(spawn_contract("echo \0", false)).await;

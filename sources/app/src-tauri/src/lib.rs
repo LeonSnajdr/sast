@@ -123,7 +123,7 @@ pub fn run() {
 		.invoke_handler(builder.invoke_handler())
 		.on_page_load(|_, payload| {
 			if payload.event() == PageLoadEvent::Started {
-				tauri::async_runtime::spawn(terminal::terminal_service::detach_all());
+				terminal::terminal_service::page_loaded();
 			}
 		})
 		.setup(move |app| {

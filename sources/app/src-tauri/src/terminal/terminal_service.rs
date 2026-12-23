@@ -8,7 +8,10 @@ use crate::terminal::terminal_contracts::{TerminalCreateContract, TerminalInfoCo
 use crate::terminal::terminal_filters::TerminalFilter;
 use crate::terminal::terminal_models::TerminalInfoModel;
 use crate::terminal::terminal_repository;
+use std::sync::atomic::{AtomicU64, Ordering};
 use uuid::Uuid;
+
+static PAGE_LOAD: AtomicU64 = AtomicU64::new(0);
 
 pub async fn create(create_contract: TerminalCreateContract, spawn_contract: Option<ShellSpawnContract>) -> Result<Uuid> {
 	let terminal = Terminal::create(create_contract).await?;
@@ -20,17 +23,24 @@ pub async fn create(create_contract: TerminalCreateContract, spawn_contract: Opt
 	Ok(terminal.id)
 }
 
-/// Returns whether the shell succeeded
-pub async fn create_blocking(create_contract: TerminalCreateContract, spawn_contract: ShellSpawnContract) -> Result<bool> {
-	let terminal = Terminal::create(create_contract).await?;
+pub async fn start(id: Uuid, spawn_contract: ShellSpawnContract) -> Result<()> {
+	let terminal = terminal_repository::get_one(&id).await?;
 
-	start_blocking(&terminal, spawn_contract).await
+	terminal.start(spawn_contract).await
+}
+
+/// Returns whether the shell succeeded
+pub async fn start_blocking(id: Uuid, spawn_contract: ShellSpawnContract) -> Result<bool> {
+	let terminal = terminal_repository::get_one(&id).await?;
+
+	run(&terminal, spawn_contract).await
 }
 
 pub async fn attach(id: Uuid, subscriber_id: u32, subscriber: OutputSubscriber) -> Result<TerminalOpenContract> {
+	let page_load = PAGE_LOAD.load(Ordering::SeqCst);
 	let terminal = terminal_repository::get_one(&id).await?;
 
-	let open_model = terminal.attach(subscriber_id, subscriber).await?;
+	let open_model = terminal.attach(subscriber_id, page_load, subscriber).await?;
 
 	Ok(TerminalOpenContract::from(open_model))
 }
@@ -42,13 +52,15 @@ pub async fn detach(id: Uuid, subscriber_id: u32) -> Result<()> {
 }
 
 /// A reloaded page cannot detach itself
-pub async fn detach_all() -> Result<()> {
-	for terminal in terminal_repository::get_many(&TerminalFilter::default()).await {
-		// Not one after the other, a busy terminal must not delay this until the new page attached
-		tokio::spawn(async move { terminal.detach_all().await });
-	}
+pub fn page_loaded() {
+	let page_load = PAGE_LOAD.fetch_add(1, Ordering::SeqCst) + 1;
 
-	Ok(())
+	tauri::async_runtime::spawn(async move {
+		for terminal in terminal_repository::get_many(&TerminalFilter::default()).await {
+			// The terminal can be closed in the meantime
+			let _ = terminal.detach_old_pages(page_load).await;
+		}
+	});
 }
 
 pub async fn acknowledge_output(id: Uuid, subscriber_id: u32, len: usize) -> Result<()> {
@@ -106,7 +118,7 @@ pub async fn restart_first_blocking(filter: &TerminalFilter, restart_contract: T
 	let terminal = terminal_repository::get_first(filter).await.ok_or(Error::NotExists)?;
 
 	terminal.update(restart_contract).await?;
-	start_blocking(&terminal, spawn_contract).await
+	run(&terminal, spawn_contract).await
 }
 
 pub async fn restart_first(filter: &TerminalFilter, restart_contract: TerminalRestartContract, spawn_contract: ShellSpawnContract) -> Result<()> {
@@ -116,7 +128,7 @@ pub async fn restart_first(filter: &TerminalFilter, restart_contract: TerminalRe
 	terminal.start(spawn_contract).await
 }
 
-async fn start_blocking(terminal: &Terminal, spawn_contract: ShellSpawnContract) -> Result<bool> {
+async fn run(terminal: &Terminal, spawn_contract: ShellSpawnContract) -> Result<bool> {
 	let reason = terminal.run(spawn_contract).await?;
 
 	Ok(matches!(reason, ShellKillReason::Success))

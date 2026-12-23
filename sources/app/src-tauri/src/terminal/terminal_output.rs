@@ -6,6 +6,9 @@ use std::collections::VecDeque;
 /// Roughly the 30000 lines of scrollback in xterm.js
 pub const OUTPUT_BUFFER_MAX_LEN: usize = 4 * 1024 * 1024;
 
+/// Cursor blinking, alternate screen and mouse, like in xterm.js
+const MODES_KEPT_BY_SOFT_RESET: [u16; 12] = [9, 12, 47, 1000, 1002, 1003, 1005, 1006, 1015, 1016, 1047, 1049];
+
 /// Small chunks are merged up to this size
 const SEGMENT_MAX_LEN: usize = 64 * 1024;
 
@@ -111,11 +114,13 @@ impl OutputBuffer {
 		self.remember_modes(&dropped);
 	}
 
-	/// Finds DEC private modes like ESC [ ? 1049 h, ESC c resets them
+	/// Finds DEC private modes like ESC [ ? 1049 h, ESC c and ESC [ ! p reset them
 	fn remember_modes(&mut self, dropped: &str) {
 		for sequence in dropped.split('\x1b').skip(1) {
 			if sequence.starts_with('c') {
 				self.dropped_modes.clear();
+			} else if sequence.starts_with("[!p") {
+				self.dropped_modes.retain(|(mode, _)| MODES_KEPT_BY_SOFT_RESET.contains(mode));
 			}
 
 			let Some(sequence) = sequence.strip_prefix("[?") else { continue };
@@ -198,7 +203,7 @@ mod tests {
 	fn keeps_the_modes_of_dropped_output() {
 		let mut buffer = OutputBuffer::new(size(80), SEGMENT_MAX_LEN + 10);
 
-		buffer.push_data("\x1b[?1000h\x1bc\x1b[?1049h\x1b[?25;2004h\x1b[?25l\x1b[?1$p");
+		buffer.push_data("\x1b[?1000h\x1bc\x1b[?7l\x1b[!p\x1b[?1049h\x1b[?25;2004h\x1b[?25l\x1b[?1$p");
 		buffer.push_data(&"x".repeat(SEGMENT_MAX_LEN));
 		buffer.push_data("rest of line\nline");
 

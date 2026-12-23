@@ -82,7 +82,7 @@ pub async fn start_one(app_handle: AppHandle, project_id: Uuid, task_set_id: Uui
 	let session_id = task_set_session_service::start(&app_handle, &project_id, &task_set_id, &task_set_task_infos, TaskSetSessionKind::Start).await?;
 
 	for task_set_task_info in task_set_task_infos {
-		let start = start_task_set_task(&project_id, &task_set_task_info);
+		let start = start_task_set_task(&project_id, &session_id, &task_set_task_info);
 
 		if !run_session_task(&app_handle, &session_id, &task_set_task_info.task_id, start).await? {
 			break;
@@ -143,9 +143,7 @@ async fn restart_tasks(app_handle: &AppHandle, project_id: &Uuid, session_id: &U
 
 		let restart = async {
 			match restart_task_set_task(&task_filter, task_set_task_info).await {
-				Err(Error::NotExists) if !task_set_session_service::is_cancelled(session_id).await? => {
-					start_task_set_task(project_id, task_set_task_info).await
-				}
+				Err(Error::NotExists) => start_task_set_task(project_id, session_id, task_set_task_info).await,
 				result => result,
 			}
 		};
@@ -169,16 +167,10 @@ async fn run_session_task(app_handle: &AppHandle, session_id: &Uuid, task_id: &U
 
 	task_set_session_service::start_task(app_handle, session_id, task_id).await?;
 
-	let mut successful = run.await.unwrap_or_else(|error| {
+	let successful = run.await.unwrap_or_else(|error| {
 		log::error!("Task of a task set failed: {error:?}");
 		false
-	});
-
-	// The task set was stopped before the terminal of the task existed
-	if task_set_session_service::is_cancelled(session_id).await? {
-		close_task_terminal(task_id).await?;
-		successful = false;
-	}
+	}) && !task_set_session_service::is_cancelled(session_id).await?;
 
 	let status = match successful {
 		true => TaskSetSessionTaskStatus::Completed,
@@ -189,14 +181,22 @@ async fn run_session_task(app_handle: &AppHandle, session_id: &Uuid, task_id: &U
 	Ok(successful)
 }
 
-async fn start_task_set_task(project_id: &Uuid, task_set_task_info: &TaskSetTaskInfoModel) -> Result<bool> {
+async fn start_task_set_task(project_id: &Uuid, session_id: &Uuid, task_set_task_info: &TaskSetTaskInfoModel) -> Result<bool> {
 	let create_contract = task_set_task_service::build_terminal_create_contract(project_id.clone(), &task_set_task_info).await?;
 	let spawn_contract = task_set_task_service::build_shell_spawn_contract(&task_set_task_info).await?;
 
+	let terminal_id = terminal_service::create(create_contract, None).await?;
+
+	// Stopping closes the terminals that exist, this one was possibly created afterwards
+	if task_set_session_service::is_cancelled(session_id).await? {
+		terminal_service::close(terminal_id).await?;
+		return Ok(false);
+	}
+
 	if task_set_task_info.blocking {
-		terminal_service::create_blocking(create_contract, spawn_contract).await
+		terminal_service::start_blocking(terminal_id, spawn_contract).await
 	} else {
-		terminal_service::create(create_contract, Some(spawn_contract)).await.map(|_| true)
+		terminal_service::start(terminal_id, spawn_contract).await.map(|_| true)
 	}
 }
 
