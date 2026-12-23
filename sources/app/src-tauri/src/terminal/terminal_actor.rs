@@ -105,7 +105,7 @@ enum Message {
 
 enum StartReply {
 	Started(oneshot::Sender<Result<()>>),
-	Exited(oneshot::Sender<ShellKillReason>),
+	Exited(oneshot::Sender<Result<ShellKillReason>>),
 }
 
 impl StartReply {
@@ -113,7 +113,7 @@ impl StartReply {
 	fn cancel(self, reason: ShellKillReason) {
 		match self {
 			StartReply::Started(reply) => drop(reply.send(Err(Error::ShellStart("The start was cancelled".to_string())))),
-			StartReply::Exited(reply) => drop(reply.send(reason)),
+			StartReply::Exited(reply) => drop(reply.send(Ok(reason))),
 		}
 	}
 }
@@ -146,7 +146,6 @@ impl Terminal {
 			generation: 0,
 			shell: None,
 			pending_start: None,
-			exit_waiters: Vec::new(),
 			close_replies: Vec::new(),
 		};
 
@@ -187,22 +186,22 @@ impl Terminal {
 			spawn_contract,
 			reply: StartReply::Exited(reply),
 		})
-		.await
+		.await?
 	}
 
 	/// Kills the shell and waits until it is gone
-	pub async fn kill(&self, reason: ShellKillReason) -> Result<()> {
+	pub async fn kill(&self, reason: ShellKillReason) {
 		// A terminal that is gone has no shell anymore
-		self.request(|reply| Message::Kill { reason, reply }).await.or(Ok(()))
+		let _ = self.request(|reply| Message::Kill { reason, reply }).await;
 	}
 
-	pub async fn close(&self) -> Result<()> {
-		self.request(|reply| Message::Close { reply }).await.or(Ok(()))
+	pub async fn close(&self) {
+		let _ = self.request(|reply| Message::Close { reply }).await;
 	}
 
 	/// Closes the terminal if it still waits for its restart
-	pub async fn close_restarting(&self) -> Result<()> {
-		self.request(|reply| Message::CloseRestarting { reply }).await.or(Ok(()))
+	pub async fn close_restarting(&self) {
+		let _ = self.request(|reply| Message::CloseRestarting { reply }).await;
 	}
 
 	pub async fn update(&self, restart_contract: TerminalRestartContract) -> Result<()> {
@@ -274,6 +273,7 @@ struct RunningShell {
 	kill_deadline: Option<Instant>,
 	killed_forcefully: bool,
 	kill_replies: Vec<oneshot::Sender<()>>,
+	exit_reply: Option<oneshot::Sender<Result<ShellKillReason>>>,
 }
 
 struct Actor {
@@ -289,7 +289,6 @@ struct Actor {
 	shell: Option<RunningShell>,
 	/// Started once the running shell is gone
 	pending_start: Option<(ShellSpawnContract, StartReply)>,
-	exit_waiters: Vec<oneshot::Sender<ShellKillReason>>,
 	close_replies: Vec<oneshot::Sender<()>>,
 }
 
@@ -312,9 +311,8 @@ impl Actor {
 			Message::Start { spawn_contract, reply } => {
 				if self.shell.is_some() {
 					// A newer start replaces a pending one
-					if let Some((_, replaced)) = self.pending_start.replace((spawn_contract, reply)) {
-						replaced.cancel(ShellKillReason::Restart);
-					}
+					self.cancel_pending_start(ShellKillReason::Restart);
+					self.pending_start = Some((spawn_contract, reply));
 
 					self.kill(ShellKillReason::Restart);
 					return Flow::Continue;
@@ -325,6 +323,7 @@ impl Actor {
 			Message::Kill { reason, reply } => match self.shell.as_mut() {
 				Some(shell) => {
 					shell.kill_replies.push(reply);
+					self.cancel_pending_start(reason.clone());
 					self.kill(reason);
 				}
 				None => {
@@ -344,16 +343,8 @@ impl Actor {
 					return Flow::Stop;
 				}
 
-				if let Some((_, reply)) = self.pending_start.take() {
-					reply.cancel(ShellKillReason::Manually);
-				}
-
+				self.cancel_pending_start(ShellKillReason::Manually);
 				self.kill(ShellKillReason::Manually);
-
-				// Closing overrules a restart that is already killing the shell
-				if let Some(shell) = self.shell.as_mut() {
-					shell.kill_reason = Some(ShellKillReason::Manually);
-				}
 			}
 			Message::CloseRestarting { reply } => {
 				let is_waiting = self.shell.is_none() && self.info.borrow().shell_status == TerminalShellStatus::Restarting;
@@ -489,14 +480,6 @@ impl Actor {
 		self.generation += 1;
 		let generation = self.generation;
 
-		let started_reply = match reply {
-			StartReply::Started(reply) => Some(reply),
-			StartReply::Exited(reply) => {
-				self.exit_waiters.push(reply);
-				None
-			}
-		};
-
 		if generation > 1 {
 			self.reset_screen();
 		}
@@ -525,9 +508,14 @@ impl Actor {
 		.await
 		.unwrap_or_else(|error| Err(format!("Starting the shell failed: {error}")));
 
-		let (flow, result) = match spawn_result {
+		match spawn_result {
 			Ok(process) => {
 				log::info!("Terminal {} shell {} started", self.id, generation);
+
+				let (started_reply, exit_reply) = match reply {
+					StartReply::Started(reply) => (Some(reply), None),
+					StartReply::Exited(reply) => (None, Some(reply)),
+				};
 
 				self.shell = Some(RunningShell {
 					generation,
@@ -540,11 +528,16 @@ impl Actor {
 					kill_deadline: None,
 					killed_forcefully: false,
 					kill_replies: Vec::new(),
+					exit_reply,
 				});
 				self.update_output_paused();
 				self.set_status(TerminalShellStatus::Running);
 
-				(Flow::Continue, Ok(()))
+				if let Some(reply) = started_reply {
+					let _ = reply.send(Ok(()));
+				}
+
+				Flow::Continue
 			}
 			Err(message) => {
 				log::error!("Terminal {} {}", self.id, message);
@@ -556,15 +549,22 @@ impl Actor {
 					message: message.clone(),
 				};
 
-				(self.finish(reason, Vec::new()).await, Err(Error::ShellStart(message)))
+				let flow = self.finish(reason).await;
+
+				match reply {
+					StartReply::Started(reply) => drop(reply.send(Err(Error::ShellStart(message)))),
+					StartReply::Exited(reply) => drop(reply.send(Err(Error::ShellStart(message)))),
+				}
+
+				flow
 			}
-		};
-
-		if let Some(reply) = started_reply {
-			let _ = reply.send(result);
 		}
+	}
 
-		flow
+	fn cancel_pending_start(&mut self, reason: ShellKillReason) {
+		if let Some((_, reply)) = self.pending_start.take() {
+			reply.cancel(reason);
+		}
 	}
 
 	fn kill(&mut self, reason: ShellKillReason) {
@@ -709,6 +709,7 @@ impl Actor {
 			exit_reason: Some(exit_reason),
 			kill_reason,
 			kill_replies,
+			exit_reply,
 			..
 		}) = self.shell.take()
 		else {
@@ -716,7 +717,19 @@ impl Actor {
 		};
 
 		// The shell can be killed after its exit, while the output is still read
-		if let Flow::Stop = self.finish(kill_reason.unwrap_or(exit_reason), kill_replies).await {
+		let reason = kill_reason.unwrap_or(exit_reason);
+		let flow = self.finish(reason.clone()).await;
+
+		// Answered once the new status is visible to the callers
+		if let Some(reply) = exit_reply {
+			let _ = reply.send(Ok(reason));
+		}
+
+		for reply in kill_replies {
+			let _ = reply.send(());
+		}
+
+		if let Flow::Stop = flow {
 			return Flow::Stop;
 		}
 
@@ -726,10 +739,8 @@ impl Actor {
 		}
 	}
 
-	/// Keeps or removes the terminal, the callers are answered once that is visible to them
-	async fn finish(&mut self, reason: ShellKillReason, kill_replies: Vec<oneshot::Sender<()>>) -> Flow {
-		let exit_waiters = std::mem::take(&mut self.exit_waiters);
-
+	/// Keeps or removes the terminal
+	async fn finish(&mut self, reason: ShellKillReason) -> Flow {
 		let keep_terminal = self.close_replies.is_empty()
 			&& matches!(
 				(&self.history_persistence, &reason),
@@ -739,8 +750,8 @@ impl Actor {
 					| (TerminalHistoryPersistence::OnError, ShellKillReason::Error { .. })
 			);
 
-		let flow = if keep_terminal {
-			self.set_status(match reason.clone() {
+		if keep_terminal {
+			self.set_status(match reason {
 				ShellKillReason::Manually => TerminalShellStatus::NoneManually,
 				ShellKillReason::Success => TerminalShellStatus::NoneSuccessfully,
 				ShellKillReason::Restart => TerminalShellStatus::Restarting,
@@ -752,17 +763,7 @@ impl Actor {
 			self.remove().await;
 
 			Flow::Stop
-		};
-
-		for reply in exit_waiters {
-			let _ = reply.send(reason.clone());
 		}
-
-		for reply in kill_replies {
-			let _ = reply.send(());
-		}
-
-		flow
 	}
 
 	fn set_status(&mut self, status: TerminalShellStatus) {
@@ -859,7 +860,7 @@ mod tests {
 			.collect();
 		assert_eq!(&history, &*live_output.lock().unwrap());
 
-		terminal.close().await.unwrap();
+		terminal.close().await;
 		assert!(terminal_repository::get_one(&terminal.id).await.is_err());
 	}
 
@@ -873,8 +874,8 @@ mod tests {
 		wait_until_removed(terminal.id).await;
 
 		// A terminal that is gone counts as killed and closed
-		terminal.kill(ShellKillReason::Restart).await.unwrap();
-		terminal.close().await.unwrap();
+		terminal.kill(ShellKillReason::Restart).await;
+		terminal.close().await;
 	}
 
 	#[tokio::test]
@@ -895,7 +896,7 @@ mod tests {
 		assert!(matches!(first.await.unwrap(), ShellKillReason::Restart));
 		assert_eq!(terminal.info().shell_status, TerminalShellStatus::Running);
 
-		terminal.close().await.unwrap();
+		terminal.close().await;
 
 		let mut closed_events = 0;
 		while let Ok(event) = events.try_recv() {
@@ -921,7 +922,7 @@ mod tests {
 		let second = live_output.find("second").unwrap();
 		assert!(first < scrolled && scrolled < second);
 
-		terminal.close().await.unwrap();
+		terminal.close().await;
 	}
 
 	#[tokio::test]
@@ -937,7 +938,7 @@ mod tests {
 		assert!(matches!(replaced.unwrap(), ShellKillReason::Restart));
 		assert!(matches!(latest.unwrap(), ShellKillReason::Error { code: 3, .. }));
 
-		terminal.close().await.unwrap();
+		terminal.close().await;
 	}
 
 	#[cfg(windows)]
@@ -980,11 +981,11 @@ mod tests {
 		};
 		assert!(is_process_alive(&pid));
 
-		terminal.kill(ShellKillReason::Restart).await.unwrap();
+		terminal.kill(ShellKillReason::Restart).await;
 
 		assert!(!is_process_alive(&pid));
 
-		terminal.close().await.unwrap();
+		terminal.close().await;
 	}
 
 	#[cfg(unix)]
@@ -1008,12 +1009,12 @@ mod tests {
 		assert!(is_process_alive(&pid));
 
 		let start = Instant::now();
-		terminal.kill(ShellKillReason::Restart).await.unwrap();
+		terminal.kill(ShellKillReason::Restart).await;
 
 		assert!(!is_process_alive(&pid));
 		assert!(start.elapsed() < KILL_TIMEOUT + DRAIN_TIMEOUT);
 
-		terminal.close().await.unwrap();
+		terminal.close().await;
 	}
 
 	#[tokio::test]
@@ -1045,7 +1046,7 @@ mod tests {
 		terminal.detach(1).await.unwrap();
 		assert!(matches!(run.await.unwrap(), ShellKillReason::Success));
 
-		terminal.close().await.unwrap();
+		terminal.close().await;
 	}
 
 	#[tokio::test]
@@ -1053,11 +1054,11 @@ mod tests {
 		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
 
 		terminal.start(spawn_contract("echo running", true)).await.unwrap();
-		terminal.close_restarting().await.unwrap();
+		terminal.close_restarting().await;
 		assert_eq!(terminal.info().shell_status, TerminalShellStatus::Running);
 
-		terminal.kill(ShellKillReason::Restart).await.unwrap();
-		terminal.close_restarting().await.unwrap();
+		terminal.kill(ShellKillReason::Restart).await;
+		terminal.close_restarting().await;
 		assert!(terminal_repository::get_one(&terminal.id).await.is_err());
 	}
 
@@ -1066,10 +1067,22 @@ mod tests {
 		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
 		terminal.start(spawn_contract("echo first", true)).await.unwrap();
 
-		let (started, closed) = tokio::join!(terminal.start(spawn_contract("echo pending", true)), terminal.close());
+		let (started, _) = tokio::join!(terminal.start(spawn_contract("echo pending", true)), terminal.close());
 
 		assert!(matches!(started, Err(Error::ShellStart(_))));
-		closed.unwrap();
+	}
+
+	#[tokio::test]
+	async fn cancels_a_pending_start_when_the_shell_is_killed() {
+		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::Always)).await.unwrap();
+		terminal.start(spawn_contract("echo first", true)).await.unwrap();
+
+		let (started, _) = tokio::join!(terminal.start(spawn_contract("echo pending", true)), terminal.kill(ShellKillReason::Restart));
+
+		assert!(matches!(started, Err(Error::ShellStart(_))));
+		assert_eq!(terminal.info().shell_status, TerminalShellStatus::Restarting);
+
+		terminal.close().await;
 	}
 
 	#[tokio::test]
@@ -1079,13 +1092,15 @@ mod tests {
 		terminal.attach(1, 0, collect_output(&live_output)).await.unwrap();
 
 		// A NUL byte is rejected on every platform
-		let result = terminal.start(spawn_contract("echo \0", false)).await;
+		let started = terminal.start(spawn_contract("echo \0", false)).await;
+		let exited = terminal.run(spawn_contract("echo \0", false)).await;
 
-		assert!(matches!(result, Err(Error::ShellStart(_))));
+		assert!(matches!(started, Err(Error::ShellStart(_))));
+		assert!(matches!(exited, Err(Error::ShellStart(_))));
 		assert!(matches!(terminal.info().shell_status, TerminalShellStatus::Crashed { .. }));
 		assert!(!live_output.lock().unwrap().is_empty());
 
-		terminal.close().await.unwrap();
+		terminal.close().await;
 	}
 
 	#[tokio::test]
@@ -1093,10 +1108,10 @@ mod tests {
 		let terminal = Terminal::create(create_contract(TerminalHistoryPersistence::OnError)).await.unwrap();
 
 		terminal.run(spawn_contract("exit 1", false)).await.unwrap();
-		terminal.kill(ShellKillReason::Restart).await.unwrap();
+		terminal.kill(ShellKillReason::Restart).await;
 
 		assert_eq!(terminal.info().shell_status, TerminalShellStatus::Restarting);
 
-		terminal.close().await.unwrap();
+		terminal.close().await;
 	}
 }

@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::prelude::*;
 use crate::task_set::session::task_set_session_contracts::TaskSetSessionContract;
 use crate::task_set::session::task_set_session_enums::{TaskSetSessionKind, TaskSetSessionStatus, TaskSetSessionTaskStatus};
-use crate::task_set::session::task_set_session_events::{TaskSetSessionStartedEvent, TaskSetSessionUpdatedEvent};
+use crate::task_set::session::task_set_session_events::{TaskSetSessionFinishedEvent, TaskSetSessionStartedEvent, TaskSetSessionUpdatedEvent};
 use crate::task_set::session::task_set_session_filters::TaskSetSessionFilter;
 use crate::task_set::session::task_set_session_models::{TaskSetSessionModel, TaskSetSessionTaskModel};
 use crate::task_set::session::task_set_session_repository;
@@ -31,14 +31,16 @@ pub async fn get_one(id: &Uuid) -> Result<TaskSetSessionContract> {
 	Ok(contract)
 }
 
-/// The first task that failed or was skipped because the task set was stopped
+/// The task that failed, or the first one if the task set was stopped, as that closed all terminals
 pub async fn get_resume_task_id(task_set_id: &Uuid) -> Result<Option<Uuid>> {
 	let Some(session) = task_set_session_repository::get_last(task_set_id).await? else {
 		return Ok(None);
 	};
 
+	let cancelled = session.cancelled.load(Ordering::SeqCst);
+
 	for task in session.tasks.read().await.iter() {
-		if matches!(*task.status.read().await, TaskSetSessionTaskStatus::Failed | TaskSetSessionTaskStatus::Skipped) {
+		if cancelled || *task.status.read().await == TaskSetSessionTaskStatus::Failed {
 			return Ok(Some(task.task_id));
 		}
 	}
@@ -90,7 +92,7 @@ pub async fn finish(app_handle: &AppHandle, session_id: &Uuid) -> Result<()> {
 	*session.status.write().await = status;
 	*session.date_finished.write().await = Some(Utc::now());
 
-	let _ = TaskSetSessionStartedEvent(session_id.clone()).emit(app_handle);
+	let _ = TaskSetSessionFinishedEvent(session_id.clone()).emit(app_handle);
 
 	Ok(())
 }

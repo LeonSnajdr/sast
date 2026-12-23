@@ -86,14 +86,9 @@ export default function useNotify() {
             return undefined;
         }
 
-        if (error && typeof error === "object") {
-            if ("Db" in error) {
-                const dbError = error as { Db: string };
-                return dbError.Db;
-            }
-        }
+        const { Db, ShellStart } = error as { Db?: string; ShellStart?: string };
 
-        return JSON.stringify(error);
+        return Db ?? ShellStart ?? JSON.stringify(error);
     };
 
     return { notifications, success, warning, error, info };

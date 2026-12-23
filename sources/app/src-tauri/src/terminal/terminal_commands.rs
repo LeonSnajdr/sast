@@ -42,7 +42,9 @@ pub async fn terminal_acknowledge_output(id: Uuid, output_id: u32, len: u32) -> 
 
 #[tauri::command]
 pub async fn terminal_close(id: Uuid) -> Result<()> {
-	terminal_service::close(id).await
+	terminal_service::close(id).await;
+
+	Ok(())
 }
 
 #[tauri::command]

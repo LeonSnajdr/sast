@@ -192,7 +192,7 @@ pub async fn stop_one(task_id: Uuid) -> Result<()> {
 		..TerminalFilter::default()
 	};
 
-	terminal_service::close_first(&filter).await?;
+	terminal_service::close_first(&filter).await;
 
 	Ok(())
 }

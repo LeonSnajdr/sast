@@ -86,6 +86,7 @@ fn specta_builder() -> Builder<tauri::Wry> {
 		])
 }
 
+#[cfg(any(debug_assertions, test))]
 const BINDINGS_PATH: &str = "../app/utils/tauriBindings.ts";
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

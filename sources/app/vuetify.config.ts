@@ -116,16 +116,6 @@ export default defineVuetifyConfiguration({
         thresholds: { md: 960, lg: 1280, xl: 1920, xxl: 2560 }
     },
     defaults: {
-        VSnackbar: {
-            timeout: 5000,
-            color: "info",
-            location: "bottom right",
-            class: "text-break"
-        },
-        VSwitch: {
-            color: "primary",
-            hideDetails: "auto"
-        },
         VCheckbox: {
             color: "primary",
             hideDetails: "auto"
@@ -155,19 +145,10 @@ export default defineVuetifyConfiguration({
             persistentPlaceholder: true,
             VIcon: { size: "small" }
         },
-        VTextarea: {
-            variant: "outlined",
-            hideDetails: "auto",
-            persistentPlaceholder: true
-        },
         VField: {
             variant: "outlined"
         },
         VDataTable: {
-            density: "comfortable",
-            hover: true
-        },
-        VDataTableServer: {
             density: "comfortable",
             hover: true
         },

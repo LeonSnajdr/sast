@@ -8,7 +8,9 @@ use crate::terminal::terminal_contracts::{TerminalCreateContract, TerminalInfoCo
 use crate::terminal::terminal_filters::TerminalFilter;
 use crate::terminal::terminal_models::TerminalInfoModel;
 use crate::terminal::terminal_repository;
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
+use tokio::task::JoinSet;
 use uuid::Uuid;
 
 static PAGE_LOAD: AtomicU64 = AtomicU64::new(0);
@@ -72,10 +74,9 @@ pub async fn acknowledge_output(id: Uuid, subscriber_id: u32, len: usize) -> Res
 	terminal.acknowledge_output(subscriber_id, len).await
 }
 
-pub async fn close(id: Uuid) -> Result<()> {
-	match terminal_repository::get_one(&id).await {
-		Ok(terminal) => terminal.close().await,
-		Err(_) => Ok(()),
+pub async fn close(id: Uuid) {
+	if let Ok(terminal) = terminal_repository::get_one(&id).await {
+		terminal.close().await;
 	}
 }
 
@@ -91,38 +92,31 @@ pub async fn shell_resize(id: Uuid, resize_contract: ShellSizeContract) -> Resul
 	terminal.resize(resize_contract).await
 }
 
-pub async fn close_first(filter: &TerminalFilter) -> Result<()> {
+pub async fn close_first(filter: &TerminalFilter) {
 	if let Some(terminal) = terminal_repository::get_first(filter).await {
-		terminal.close().await?;
+		terminal.close().await;
 	}
-
-	Ok(())
 }
 
-pub async fn close_many(filter: &TerminalFilter) -> Result<()> {
-	for terminal in terminal_repository::get_many(filter).await {
-		terminal.close().await?;
-	}
-
-	Ok(())
+pub async fn close_many(filter: &TerminalFilter) {
+	for_each(filter, |terminal| async move { terminal.close().await }).await;
 }
 
 /// Closes the terminals that were scheduled for a restart but not restarted
-pub async fn close_restarting(filter: &TerminalFilter) -> Result<()> {
-	for terminal in terminal_repository::get_many(filter).await {
-		terminal.close_restarting().await?;
-	}
-
-	Ok(())
+pub async fn close_restarting(filter: &TerminalFilter) {
+	for_each(filter, |terminal| async move { terminal.close_restarting().await }).await;
 }
 
 /// Kills the shells and marks the terminals as restarting
-pub async fn restart_schedule(filter: &TerminalFilter) -> Result<()> {
-	for terminal in terminal_repository::get_many(filter).await {
-		terminal.kill(ShellKillReason::Restart).await?;
-	}
+pub async fn restart_schedule(filter: &TerminalFilter) {
+	for_each(filter, |terminal| async move { terminal.kill(ShellKillReason::Restart).await }).await;
+}
 
-	Ok(())
+/// Runs the action for all terminals at the same time, as it can take seconds until a shell is gone
+async fn for_each<F: Future<Output = ()> + Send + 'static>(filter: &TerminalFilter, action: impl Fn(Terminal) -> F) {
+	let actions: JoinSet<_> = terminal_repository::get_many(filter).await.into_iter().map(action).collect();
+
+	actions.join_all().await;
 }
 
 pub async fn restart_first_blocking(filter: &TerminalFilter, restart_contract: TerminalRestartContract, spawn_contract: ShellSpawnContract) -> Result<bool> {

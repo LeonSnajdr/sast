@@ -54,23 +54,19 @@ const searchAddon = new SearchAddon();
 const searchOpen = ref(false);
 const searchQuery = ref("");
 
-let isHistoryBeingRestored = true;
 let columnsResizable = true;
-let isTerminalReady = false;
 
 // The page can be left while it is still mounting
 let isUnmounted = false;
 const disposers: (() => void)[] = [];
 const onDispose = (dispose: () => void) => (isUnmounted ? dispose() : disposers.push(dispose));
 
-onMounted(async () => {
-    onDispose(
-        await events.terminalClosedEvent.listen((event) => {
-            if (event.payload !== terminalId) return;
+const listening = useBackendEvent(events.terminalClosedEvent, (id) => {
+    if (id === terminalId) navigateTo({ name: "index-project-id-terminal" });
+});
 
-            navigateTo({ name: "index-project-id-terminal" });
-        })
-    );
+onMounted(async () => {
+    await listening;
 
     if (isUnmounted) return;
 
@@ -168,49 +164,36 @@ onMounted(async () => {
     });
 
     terminal.open(termElement.value!);
-    isTerminalReady = true;
-
-    terminal.onData((data) => {
-        // Queries in the history are already answered
-        if (isHistoryBeingRestored) return;
-
-        writeToTerminal(data);
-    });
 
     // Replayed with the original sizes, so xterm.js wraps it like it did live
-    const historyRestored = new Promise<void>((resolve) => {
-        for (const segment of openContract.history) {
-            if (segment.Resize) {
-                const { cols, rows } = segment.Resize;
-                terminal.write("", () => !isUnmounted && terminal.resize(cols, rows));
-            } else {
-                terminal.write(segment.Data);
-            }
+    for (const segment of openContract.history) {
+        if (segment.Resize) {
+            const { cols, rows } = segment.Resize;
+            terminal.write("", () => !isUnmounted && terminal.resize(cols, rows));
+        } else {
+            terminal.write(segment.Data);
         }
+    }
 
-        terminal.write("", () => {
-            isHistoryBeingRestored = false;
-            resolve();
-        });
+    // Runs after the history, its queries must not be answered again
+    terminal.write("", () => {
+        if (isUnmounted) return;
+
+        terminal.onData(writeToTerminal);
+        if (!searchOpen.value) terminal.focus();
+
+        const resizeDebounced = lodDebounce(resizeTerminal, 100);
+        onDispose(() => resizeDebounced.cancel());
+
+        const resizeObserver = new ResizeObserver(resizeDebounced);
+        resizeObserver.observe(termElement.value!);
+        onDispose(() => resizeObserver.disconnect());
     });
 
     for (const data of pendingOutput) {
         writeOutput(data);
     }
     pendingOutput = undefined;
-
-    await historyRestored;
-
-    if (isUnmounted) return;
-
-    if (!searchOpen.value) terminal.focus();
-
-    const resizeDebounced = lodDebounce(resizeTerminal, 100);
-    onDispose(() => resizeDebounced.cancel());
-
-    const resizeObserver = new ResizeObserver(resizeDebounced);
-    resizeObserver.observe(termElement.value!);
-    onDispose(() => resizeObserver.disconnect());
 });
 
 onBeforeUnmount(() => {
@@ -249,7 +232,7 @@ const resizeTerminal = async () => {
     }
 };
 
-useHotkey("cmd+shift+f", () => (searchOpen.value = isTerminalReady), { inputs: true });
+useHotkey("cmd+shift+f", () => (searchOpen.value = !!terminal), { inputs: true });
 
 const searchFindNext = () => {
     if (!searchQuery.value) return;
