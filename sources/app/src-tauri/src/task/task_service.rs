@@ -9,7 +9,6 @@ use crate::terminal::terminal_contracts::{TerminalCreateContract, TerminalRestar
 use crate::terminal::terminal_filters::TerminalFilter;
 use crate::terminal::terminal_service;
 use chrono::Utc;
-use tauri::AppHandle;
 use uuid::Uuid;
 
 pub async fn create(task_create_contract: TaskCreateContract) -> Result<TaskContract> {
@@ -111,11 +110,11 @@ pub async fn delete_one(id: Uuid) -> Result<()> {
 	Ok(())
 }
 
-pub async fn start_one(app_handle: AppHandle, project_id: Uuid, task_id: Uuid) -> Result<()> {
+pub async fn start_one(project_id: Uuid, task_id: Uuid) -> Result<()> {
 	let terminal_create_contract = build_terminal_create_contract(project_id, task_id).await?;
 	let shell_spawn_contract = build_shell_spawn_contract(task_id).await?;
 
-	terminal_service::create(app_handle, terminal_create_contract, Some(shell_spawn_contract)).await?;
+	terminal_service::create(terminal_create_contract, Some(shell_spawn_contract)).await?;
 
 	Ok(())
 }
@@ -193,7 +192,7 @@ pub async fn stop_one(task_id: Uuid) -> Result<()> {
 		..TerminalFilter::default()
 	};
 
-	terminal_service::close_first(&filter).await?;
+	terminal_service::close_first(&filter).await;
 
 	Ok(())
 }

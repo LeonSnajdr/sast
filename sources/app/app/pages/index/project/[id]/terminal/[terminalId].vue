@@ -25,14 +25,18 @@
 import "@xterm/xterm/css/xterm.css";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { SerializeAddon } from "@xterm/addon-serialize";
 import { WebLinksAddon } from "@xterm/addon-web-links";
+import { SearchAddon } from "@xterm/addon-search";
+import { Channel } from "@tauri-apps/api/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { platform } from "@tauri-apps/plugin-os";
-import { getCurrentWindow } from "@tauri-apps/api/window";
-import { SearchAddon } from "@xterm/addon-search";
+
+const ACKNOWLEDGE_LENGTH = 128 * 1024;
+// Changing the columns rewraps the whole history, which gets too slow for every frame
+const FLUENT_COLUMNS_MAX_LINES = 5000;
 
 const route = useRoute("index-project-id-terminal-terminalId");
+const terminalId = route.params.terminalId;
 
 const theme = useTheme();
 const notify = useNotify();
@@ -47,57 +51,105 @@ const fitAddon = new FitAddon();
 const webLinksAddon = new WebLinksAddon((_, uri) => {
     openUrl(uri);
 });
-const serializeAddon = new SerializeAddon();
 const searchAddon = new SearchAddon();
 
 const searchOpen = ref(false);
 const searchQuery = ref("");
 
-let cleanup = () => {};
-let isTerminalBeingClosed = false;
+let columnsResizable = true;
+let isSendingSize = false;
+
+let isUnmounted = false;
+const disposers: (() => void)[] = [];
+const onDispose = (dispose: () => void) => (isUnmounted ? dispose() : disposers.push(dispose));
+
+const listening = useBackendEvent(events.terminalClosedEvent, (id) => {
+    if (id === terminalId) navigateTo({ name: "index-project-id-terminal" });
+});
 
 onMounted(async () => {
-    const openContract = await loadOpenContract();
+    await listening;
 
-    if (!openContract) return;
+    if (isUnmounted) return;
+
+    let pendingOutput: string[] | undefined = [];
+    const output = new Channel<string>((data) => {
+        if (isUnmounted) return;
+
+        if (pendingOutput) {
+            pendingOutput.push(data);
+        } else {
+            writeOutput(data);
+        }
+    });
+
+    // The backend pauses the shell if too much output is not acknowledged
+    let unacknowledgedLength = 0;
+    const writeOutput = (data: string) => {
+        terminal.write(data, () => {
+            unacknowledgedLength += data.length;
+
+            if (isUnmounted || unacknowledgedLength < ACKNOWLEDGE_LENGTH) return;
+
+            commands.terminalAcknowledgeOutput(terminalId, output.id, unacknowledgedLength);
+            unacknowledgedLength = 0;
+        });
+    };
+
+    const openResult = await commands.terminalAttach(terminalId, output);
+
+    if (openResult.status === "error") {
+        notify.error(t("terminal.open.error"), { error: openResult.error });
+        return;
+    }
+
+    onDispose(() => commands.terminalDetach(terminalId, output.id));
+
+    if (isUnmounted) return;
+
+    const openContract = openResult.data;
+    columnsResizable = openContract.columnsResizable;
+
+    const terminalColors = theme.current.value.colors as Readonly<Record<string, string>>;
 
     terminal = new Terminal({
         cursorStyle: "bar",
         cursorInactiveStyle: "none",
         fontSize: 16,
         theme: {
-            background: theme.current.value.colors["terminal-background"],
-            foreground: theme.current.value.colors["terminal-foreground"],
-            cursor: theme.current.value.colors["terminal-cursor"],
-            selectionForeground: theme.current.value.colors["terminal-selectionForeground"],
-            selectionBackground: theme.current.value.colors["terminal-selectionBackground"],
-            selectionInactiveBackground: theme.current.value.colors["terminal-selectionInactiveBackground"],
-            white: theme.current.value.colors["terminal-white"],
-            brightWhite: theme.current.value.colors["terminal-brightWhite"],
-            black: theme.current.value.colors["terminal-black"],
-            brightBlack: theme.current.value.colors["terminal-brightBlack"],
-            blue: theme.current.value.colors["terminal-blue"],
-            brightBlue: theme.current.value.colors["terminal-brightBlue"],
-            cyan: theme.current.value.colors["terminal-cyan"],
-            brightCyan: theme.current.value.colors["terminal-brightCyan"],
-            green: theme.current.value.colors["terminal-green"],
-            brightGreen: theme.current.value.colors["terminal-brightGreen"],
-            magenta: theme.current.value.colors["terminal-magenta"],
-            brightMagenta: theme.current.value.colors["terminal-brightMagenta"],
-            red: theme.current.value.colors["terminal-red"],
-            brightRed: theme.current.value.colors["terminal-brightRed"],
-            yellow: theme.current.value.colors["terminal-yellow"],
-            brightYellow: theme.current.value.colors["terminal-brightYellow"]
+            background: terminalColors["terminal-background"],
+            foreground: terminalColors["terminal-foreground"],
+            cursor: terminalColors["terminal-cursor"],
+            selectionForeground: terminalColors["terminal-selectionForeground"],
+            selectionBackground: terminalColors["terminal-selectionBackground"],
+            selectionInactiveBackground: terminalColors["terminal-selectionInactiveBackground"],
+            white: terminalColors["terminal-white"],
+            brightWhite: terminalColors["terminal-brightWhite"],
+            black: terminalColors["terminal-black"],
+            brightBlack: terminalColors["terminal-brightBlack"],
+            blue: terminalColors["terminal-blue"],
+            brightBlue: terminalColors["terminal-brightBlue"],
+            cyan: terminalColors["terminal-cyan"],
+            brightCyan: terminalColors["terminal-brightCyan"],
+            green: terminalColors["terminal-green"],
+            brightGreen: terminalColors["terminal-brightGreen"],
+            magenta: terminalColors["terminal-magenta"],
+            brightMagenta: terminalColors["terminal-brightMagenta"],
+            red: terminalColors["terminal-red"],
+            brightRed: terminalColors["terminal-brightRed"],
+            yellow: terminalColors["terminal-yellow"],
+            brightYellow: terminalColors["terminal-brightYellow"]
         },
-        cols: openContract.size.cols,
-        rows: openContract.size.rows,
+        cols: openContract.historySize.cols,
+        rows: openContract.historySize.rows,
         windowsPty: isWindows ? { backend: "conpty" } : undefined,
         scrollback: 30000
     });
 
+    onDispose(() => terminal.dispose());
+
     terminal.loadAddon(fitAddon);
     terminal.loadAddon(webLinksAddon);
-    terminal.loadAddon(serializeAddon);
     terminal.loadAddon(searchAddon);
 
     terminal.attachCustomKeyEventHandler((event: KeyboardEvent) => {
@@ -112,99 +164,90 @@ onMounted(async () => {
         return !isCopyAction && !isNewTabAction && !isCloseTabAction && !isFindAction;
     });
 
-    terminal.write(openContract.history);
-
     terminal.open(termElement.value!);
 
-    terminal.onData((data) => writeToTerminal(data));
-
-    const unlistenResize = await getCurrentWindow().onResized(
-        lodDebounce(() => {
-            resizeTerminal();
-        }, 500)
-    );
-
-    const unlistenTerminalShellReadEvent = await events.terminalShellReadEvent.listen(async (eventData) => {
-        if (eventData.payload.id !== route.params.terminalId) return;
-
-        terminal.write(eventData.payload.data);
-    });
-
-    const unlistenTerminalClosedEvent = await events.terminalClosedEvent.listen((event) => {
-        if (event.payload !== route.params.terminalId) return;
-
-        isTerminalBeingClosed = true;
-
-        navigateTo({ name: "index-project-id-terminal" });
-    });
-
-    cleanup = () => {
-        unlistenResize();
-        unlistenTerminalShellReadEvent();
-        unlistenTerminalClosedEvent();
-        terminal.dispose();
-    };
-
-    terminal.focus();
-
-    const dims = fitAddon.proposeDimensions();
-    const sizeChanged = dims?.cols != openContract.size.cols || dims.rows != openContract.size.rows;
-    if (sizeChanged) {
-        resizeTerminal();
-    }
-});
-
-onBeforeUnmount(async () => {
-    await replaceTerminalHistory();
-    cleanup();
-});
-
-const loadOpenContract = async () => {
-    const openResult = await commands.terminalGetOneOpen(route.params.terminalId);
-
-    if (openResult.status === "error") {
-        notify.error(t("terminal.open.error"), { error: openResult.error });
-        return;
+    for (const segment of openContract.history) {
+        if (segment.Resize) {
+            const { cols, rows } = segment.Resize;
+            terminal.write("", () => !isUnmounted && terminal.resize(cols, rows));
+        } else {
+            terminal.write(segment.Data);
+        }
     }
 
-    return { history: openResult.data.history, size: openResult.data.shellSize };
-};
+    // Runs after the history, its queries must not be answered again
+    terminal.write("", () => {
+        if (isUnmounted) return;
+
+        terminal.onData(writeToTerminal);
+        if (!searchOpen.value) terminal.focus();
+
+        const resizeColumnsDebounced = lodDebounce(() => resizeTerminal(true), 100);
+        onDispose(() => resizeColumnsDebounced.cancel());
+
+        const resizeObserver = new ResizeObserver(() => {
+            resizeTerminal(terminal.buffer.normal.length <= FLUENT_COLUMNS_MAX_LINES);
+            resizeColumnsDebounced();
+        });
+        resizeObserver.observe(termElement.value!);
+        onDispose(() => resizeObserver.disconnect());
+    });
+
+    for (const data of pendingOutput) {
+        writeOutput(data);
+    }
+    pendingOutput = undefined;
+});
+
+onBeforeUnmount(() => {
+    isUnmounted = true;
+
+    for (const dispose of disposers) {
+        dispose();
+    }
+});
 
 const writeToTerminal = async (data: string) => {
-    const writeResult = await commands.terminalShellWrite(route.params.terminalId, data);
+    const writeResult = await commands.terminalShellWrite(terminalId, data);
     if (writeResult.status === "error") {
         console.error("failed to write data");
     }
 };
 
-const resizeTerminal = lodDebounce(async () => {
+const resizeTerminal = (withColumns: boolean) => {
     const dims = fitAddon.proposeDimensions();
 
-    terminal.resize(terminal.cols, dims!.rows);
+    if (!dims || isUnmounted) return;
 
-    const resizeResult = await commands.terminalShellResize(route.params.terminalId, {
-        cols: terminal.cols,
-        rows: terminal.rows
-    });
+    const cols = columnsResizable && withColumns ? dims.cols : terminal.cols;
 
-    if (resizeResult.status === "error") {
-        console.error("Error while resizing terminal");
-        return;
-    }
-}, 500);
+    if (cols === terminal.cols && dims.rows === terminal.rows) return;
 
-const replaceTerminalHistory = async () => {
-    if (isTerminalBeingClosed) return;
-
-    const serialize = serializeAddon.serialize();
-
-    const replaceResult = await commands.terminalReplaceHistory(route.params.terminalId, serialize);
-    if (replaceResult.status === "error") {
-        console.error("failed to replace temrinal history", replaceResult.error);
-    }
+    terminal.resize(cols, dims.rows);
+    sendSize();
 };
 
-useHotkey("cmd+shift+f", () => (searchOpen.value = true), { inputs: true });
+// One after the other, parallel commands could arrive in the wrong order
+const sendSize = async () => {
+    if (isSendingSize) return;
+
+    isSendingSize = true;
+    let size;
+
+    do {
+        size = { cols: terminal.cols, rows: terminal.rows };
+        const resizeResult = await commands.terminalShellResize(terminalId, size);
+
+        if (resizeResult.status === "error") {
+            console.error("Error while resizing terminal");
+            break;
+        }
+    } while (size.cols !== terminal.cols || size.rows !== terminal.rows);
+
+    isSendingSize = false;
+};
+
+useHotkey("cmd+shift+f", () => (searchOpen.value = !!terminal), { inputs: true });
 
 const searchFindNext = () => {
     if (!searchQuery.value) return;

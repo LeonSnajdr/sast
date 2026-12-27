@@ -1,7 +1,6 @@
 import { defineVuetifyConfiguration } from "vuetify-nuxt-module/custom-configuration";
 
 export default defineVuetifyConfiguration({
-    labComponents: true,
     theme: {
         defaultTheme: "system",
         // https://github.com/vuetifyjs/vuetify/blob/master/packages/vuetify/src/composables/theme.ts#L128
@@ -112,23 +111,11 @@ export default defineVuetifyConfiguration({
             }
         }
     },
+    display: {
+        // Vuetify 3 breakpoints
+        thresholds: { md: 960, lg: 1280, xl: 1920, xxl: 2560 }
+    },
     defaults: {
-        VSnackbar: {
-            timeout: 5000,
-            color: "info",
-            location: "bottom right",
-            class: "text-break"
-        },
-        VBanner: {
-            style: "flex: unset",
-            rounded: true,
-            border: true,
-            elevation: 1
-        },
-        VSwitch: {
-            color: "primary",
-            hideDetails: "auto"
-        },
         VCheckbox: {
             color: "primary",
             hideDetails: "auto"
@@ -158,26 +145,10 @@ export default defineVuetifyConfiguration({
             persistentPlaceholder: true,
             VIcon: { size: "small" }
         },
-        VTextarea: {
-            variant: "outlined",
-            hideDetails: "auto",
-            persistentPlaceholder: true
-        },
         VField: {
             variant: "outlined"
         },
-        VTable: {
-            VPagination: {
-                density: "comfortable",
-                showFirstLastPage: true,
-                totalVisible: 6
-            }
-        },
         VDataTable: {
-            density: "comfortable",
-            hover: true
-        },
-        VDataTableServer: {
             density: "comfortable",
             hover: true
         },
@@ -193,7 +164,7 @@ export default defineVuetifyConfiguration({
             class: "d-flex flex-column",
 
             VCardTitle: {
-                class: "text-h6 font-weight-light d-flex ga-2 align-center",
+                class: "font-weight-light d-flex ga-2 align-center",
 
                 VIcon: {
                     size: "small"
@@ -208,13 +179,16 @@ export default defineVuetifyConfiguration({
             },
             VListItem: {
                 VListItemTitle: {
-                    class: "text-caption d-flex align-center"
+                    class: "text-body-small d-flex align-center"
                 }
             }
         },
         VSystemBar: {
             class: "border-b",
             color: "surface"
+        },
+        VDivider: {
+            color: "#808080"
         },
         VProgressCircular: {
             size: 20
@@ -229,11 +203,6 @@ export default defineVuetifyConfiguration({
 
             VTab: {
                 class: "font-weight-bold px-2"
-            }
-        },
-        VExpansionPanel: {
-            VExpansionPanelText: {
-                class: "pt-2"
             }
         },
         VDialog: {
@@ -257,11 +226,10 @@ export default defineVuetifyConfiguration({
             elevation: "0",
 
             VAppBarTitle: {
-                class: "text-body-1"
+                class: "text-body-large"
             }
         },
         VBtn: {
-            class: "text-none",
             variant: "text"
         },
         VBtnToggle: {
@@ -269,21 +237,7 @@ export default defineVuetifyConfiguration({
         },
         VIconBtn: {
             rounded: "lg",
-            variant: "text",
-            sizes: [
-                ["x-small", 24],
-                ["small", 28],
-                ["default", 32],
-                ["large", 36],
-                ["x-large", 40]
-            ],
-            iconSizes: [
-                ["x-small", 12],
-                ["small", 16],
-                ["default", 20],
-                ["large", 24],
-                ["x-large", 28]
-            ]
+            variant: "text"
         },
         VHotkey: {
             variant: "contained"

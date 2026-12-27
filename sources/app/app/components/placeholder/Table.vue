@@ -1,5 +1,5 @@
 <template>
-    <VDataTableVirtual :headers="headers" :items="placeholders" :rowProps="getRowProps" hideDefaultFooter>
+    <VDataTableVirtual :headers="headers" :items="placeholders" :rowProps="getRowProps">
         <template #[`item.name`]="{ item }">
             <div class="d-flex align-center ga-1">
                 <VIcon v-if="item.favorite" color="warning" icon="mdi-star" size="small" />

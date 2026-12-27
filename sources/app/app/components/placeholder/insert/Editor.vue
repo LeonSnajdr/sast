@@ -2,7 +2,7 @@
     <VField :id class="pa-2 mb-2" variant="outlined" active>
         <input v-show="false" :id="id" />
         <template #label>{{ label }}&nbsp;@</template>
-        <VueTextInsertEditor v-model="tiles" :editorOptions="options" />
+        <VueTextInsertEditor v-model="tiles" :editorOptions="options" style="min-height: 1lh" />
     </VField>
 </template>
 

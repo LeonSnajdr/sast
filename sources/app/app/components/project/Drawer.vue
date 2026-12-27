@@ -4,7 +4,7 @@
             <VListItem height="48">
                 <VListItemTitle class="ga-1">
                     <VIcon v-if="selectedProject.favorite" color="warning" icon="mdi-star" />
-                    <span class="text-body-1 text-truncate" style="max-width: 150px">{{ selectedProject.name }}</span>
+                    <span class="text-body-large text-truncate" style="max-width: 150px">{{ selectedProject.name }}</span>
                 </VListItemTitle>
             </VListItem>
             <VDivider opacity="40%" />

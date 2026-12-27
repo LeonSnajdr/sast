@@ -6,52 +6,112 @@
       {
         "name": "id: Uuid",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "task",
+            "name": "id"
+          }
+        }
       },
       {
         "name": "project_id: Uuid",
         "ordinal": 1,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "task",
+            "name": "project_id"
+          }
+        }
       },
       {
         "name": "name",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task",
+            "name": "name"
+          }
+        }
       },
       {
         "name": "favorite",
         "ordinal": 3,
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "task",
+            "name": "favorite"
+          }
+        }
       },
       {
         "name": "tab_name",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task",
+            "name": "tab_name"
+          }
+        }
       },
       {
         "name": "no_exit",
         "ordinal": 5,
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "task",
+            "name": "no_exit"
+          }
+        }
       },
       {
         "name": "force_kill",
         "ordinal": 6,
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "task",
+            "name": "force_kill"
+          }
+        }
       },
       {
         "name": "history_persistence: TerminalHistoryPersistence",
         "ordinal": 7,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task",
+            "name": "history_persistence"
+          }
+        }
       },
       {
         "name": "date_created: DateTime<Utc>",
         "ordinal": 8,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task",
+            "name": "date_created"
+          }
+        }
       },
       {
         "name": "date_last_updated: DateTime<Utc>",
         "ordinal": 9,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task",
+            "name": "date_last_updated"
+          }
+        }
       }
     ],
     "parameters": {

@@ -6,52 +6,112 @@
       {
         "name": "id: Uuid",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "id"
+          }
+        }
       },
       {
         "name": "project_id: Uuid",
         "ordinal": 1,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "project_id"
+          }
+        }
       },
       {
         "name": "name",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "name"
+          }
+        }
       },
       {
         "name": "favorite",
         "ordinal": 3,
-        "type_info": "Bool"
+        "type_info": "Bool",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "favorite"
+          }
+        }
       },
       {
         "name": "value",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "value"
+          }
+        }
       },
       {
         "name": "visibility: PlaceholderVisibility",
         "ordinal": 5,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "visibility"
+          }
+        }
       },
       {
         "name": "kind: PlaceholderKind",
         "ordinal": 6,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "kind"
+          }
+        }
       },
       {
         "name": "source: PlaceholderSource",
         "ordinal": 7,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "source"
+          }
+        }
       },
       {
         "name": "date_created: DateTime<Utc>",
         "ordinal": 8,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "date_created"
+          }
+        }
       },
       {
         "name": "date_last_updated: DateTime<Utc>",
         "ordinal": 9,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "date_last_updated"
+          }
+        }
       }
     ],
     "parameters": {

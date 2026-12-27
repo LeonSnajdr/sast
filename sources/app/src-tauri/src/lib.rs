@@ -1,5 +1,6 @@
 mod db;
 mod error;
+mod events;
 mod placeholder;
 mod prelude;
 mod project;
@@ -8,6 +9,7 @@ mod task;
 mod task_set;
 mod terminal;
 
+use tauri::webview::PageLoadEvent;
 use tauri::Manager;
 #[cfg(target_os = "macos")]
 use tauri::TitleBarStyle;
@@ -23,9 +25,9 @@ use crate::task_set::task_set_commands::*;
 use crate::terminal::terminal_commands::*;
 use crate::terminal::terminal_events::*;
 
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
-pub fn run() {
-	let builder = Builder::<tauri::Wry>::new()
+fn specta_builder() -> Builder<tauri::Wry> {
+	Builder::<tauri::Wry>::new()
+		.error_handling(tauri_specta::ErrorHandlingMode::Result)
 		.commands(collect_commands![
 			setting_initialize,
 			setting_get_default,
@@ -39,9 +41,10 @@ pub fn run() {
 			project_delete_one,
 			terminal_create,
 			terminal_shell_write,
-			terminal_get_one_open,
+			terminal_attach,
+			terminal_detach,
+			terminal_acknowledge_output,
 			terminal_get_one_info,
-			terminal_replace_history,
 			terminal_get_many_info,
 			terminal_shell_resize,
 			terminal_close,
@@ -77,18 +80,32 @@ pub fn run() {
 			TerminalCreatedEvent,
 			TerminalUpdatedEvent,
 			TerminalShellStatusChangedEvent,
-			TerminalShellReadEvent,
 			TaskSetSessionStartedEvent,
 			TaskSetSessionFinishedEvent,
 			TaskSetSessionUpdatedEvent
-		]);
+		])
+}
+
+#[cfg(any(debug_assertions, test))]
+const BINDINGS_PATH: &str = "../app/utils/tauriBindings.ts";
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+	let builder = specta_builder();
 
 	#[cfg(debug_assertions)]
 	builder
-		.export(specta_typescript::Typescript::default(), "../app/utils/tauriBindings.ts")
+		.export(specta_typescript::Typescript::default(), BINDINGS_PATH)
 		.expect("Failed to export typescript bindings");
 
-	tauri::Builder::default()
+	let app_builder = tauri::Builder::default();
+
+	#[cfg(not(debug_assertions))]
+	let app_builder = app_builder.plugin(tauri_plugin_single_instance::init(|app, _, _| {
+		let _ = app.get_webview_window("main").expect("no main window").set_focus();
+	}));
+
+	app_builder
 		.plugin(
 			tauri_plugin_log::Builder::new()
 				.clear_targets()
@@ -101,15 +118,18 @@ pub fn run() {
 				.build(),
 		)
 		.plugin(tauri_plugin_updater::Builder::new().build())
-		.plugin(tauri_plugin_single_instance::init(|app, _, _| {
-			let _ = app.get_webview_window("main").expect("no main window").set_focus();
-		}))
 		.plugin(tauri_plugin_process::init())
 		.plugin(tauri_plugin_opener::init())
 		.plugin(tauri_plugin_os::init())
 		.invoke_handler(builder.invoke_handler())
+		.on_page_load(|_, payload| {
+			if payload.event() == PageLoadEvent::Started {
+				terminal::terminal_service::page_loaded();
+			}
+		})
 		.setup(move |app| {
-			builder.mount_events(app);
+			builder.mount_events(app)?;
+			events::forward_to_frontend(app.handle().clone());
 
 			if let Some(window) = app.get_webview_window("main") {
 				#[cfg(any(target_os = "windows", target_os = "linux"))]
@@ -126,8 +146,22 @@ pub fn run() {
 			}
 
 			app.handle().plugin(db::init_sqlx())?;
+
+			#[cfg(target_os = "windows")]
+			std::thread::spawn(terminal::shell::shell_conpty::warm_up);
+
 			Ok(())
 		})
 		.run(tauri::generate_context!())
 		.expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+	#[test]
+	fn export_bindings() {
+		super::specta_builder()
+			.export(specta_typescript::Typescript::default(), super::BINDINGS_PATH)
+			.expect("Failed to export typescript bindings");
+	}
 }

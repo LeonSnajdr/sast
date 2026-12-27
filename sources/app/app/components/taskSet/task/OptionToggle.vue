@@ -2,7 +2,7 @@
     <VBtnToggle v-model="options" @click.stop.prevent density="compact" multiple>
         <VBtn :value="TaskSetTaskOptions.Blocking" v-tooltip:top="$t('taskSetTask.field.blocking.info')">
             <VIcon icon="mdi-timer-sand" />
-            <span v-if="mdAndUp" class="text-caption">{{ $t("taskSetTask.field.blocking") }}</span>
+            <span v-if="mdAndUp" class="text-body-small">{{ $t("taskSetTask.field.blocking") }}</span>
         </VBtn>
         <VBtn :value="TaskSetTaskOptions.JumpInto" v-tooltip:top="$t('taskSetTask.field.jumpInto')">
             <VIcon icon="mdi-debug-step-into" />

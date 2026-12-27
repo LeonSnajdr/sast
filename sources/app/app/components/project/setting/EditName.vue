@@ -1,9 +1,8 @@
 <template>
     <BaseDialogEdit v-model="isDialogOpen" :type="$t('project.singular')" icon="mdi-folder">
         <template v-if="project.id" #content>
-            <VConfirmEdit ref="confirmEdit" v-model="project">
-                <!--  eslint-disable-next-line vue/no-unused-vars -> Needed to hide the default actions -->
-                <template #default="{ model: proxyProject, actions }">
+            <VConfirmEdit ref="confirmEdit" v-model="project" hideActions>
+                <template #default="{ model: proxyProject }">
                     <ProjectFieldContainer v-model="proxyProject.value" v-model:isValid="isValid" />
                 </template>
             </VConfirmEdit>

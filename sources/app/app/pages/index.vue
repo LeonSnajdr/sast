@@ -5,16 +5,21 @@
 </template>
 
 <script setup lang="ts">
-const route = useRoute();
 const presentation = usePresentation();
 
 const settingStore = useSettingStore();
 const updateStore = useUpdateStore();
 const projectStore = useProjectStore();
+const terminalStore = useTerminalStore();
 
 const { setting } = storeToRefs(settingStore);
 
 const isInitialized = ref(false);
+
+const listening = Promise.all([
+    useBackendEvent(events.terminalClosedEvent, terminalStore.closed),
+    useBackendEvent(events.terminalShellStatusChangedEvent, terminalStore.statusChanged)
+]);
 
 onBeforeMount(async () => {
     initialize();
@@ -38,6 +43,7 @@ const initialize = async () => {
     checkForUpdate();
 
     await projectStore.loadAllProjects();
+    await listening;
 
     isInitialized.value = true;
 };
@@ -49,11 +55,7 @@ const checkForUpdate = async () => {
 
 useHotkey(
     "cmd+,",
-    () => {
-        if (route.name === "initialize") return;
-
-        return navigateTo({ name: "index-setting-index-presentation" });
-    },
+    () => navigateTo({ name: "index-setting-index-presentation" }),
     { inputs: true }
 );
 </script>

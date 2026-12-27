@@ -1,5 +1,6 @@
 use crate::task_set::session::task_set_session_enums::{TaskSetSessionKind, TaskSetSessionStatus, TaskSetSessionTaskStatus};
 use chrono::{DateTime, Utc};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
@@ -16,6 +17,7 @@ pub struct TaskSetSessionModel {
 	pub date_finished: Arc<RwLock<Option<DateTime<Utc>>>>,
 	pub status: Arc<RwLock<TaskSetSessionStatus>>,
 	pub tasks: Arc<RwLock<Vec<TaskSetSessionTaskModel>>>,
+	pub cancelled: AtomicBool,
 }
 
 #[derive(Debug)]
