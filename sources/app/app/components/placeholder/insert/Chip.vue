@@ -14,7 +14,6 @@ const props = defineProps<InsertProps<PlaceholderInsertTileContract>>();
 </script>
 
 <style scoped>
-/* Keeps the close button of long names visible */
 :deep(.v-chip__content) {
     min-width: 0;
 }

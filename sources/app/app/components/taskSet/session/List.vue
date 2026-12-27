@@ -140,7 +140,6 @@ const selectedSession = computed(() => {
     color: inherit;
 }
 
-/* The typography classes also set the line height */
 :deep(.v-list-item-title) {
     line-height: 1.5;
 }
