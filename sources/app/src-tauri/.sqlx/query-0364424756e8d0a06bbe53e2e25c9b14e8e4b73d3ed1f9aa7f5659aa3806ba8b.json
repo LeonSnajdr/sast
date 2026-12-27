@@ -6,37 +6,79 @@
       {
         "name": "kind: PlaceholderInsertTileKind",
         "ordinal": 0,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder_insert_tile",
+            "name": "kind"
+          }
+        }
       },
       {
         "name": "position",
         "ordinal": 1,
-        "type_info": "Integer"
+        "type_info": "Integer",
+        "origin": {
+          "Table": {
+            "table": "placeholder_insert_tile",
+            "name": "position"
+          }
+        }
       },
       {
         "name": "text_value",
         "ordinal": 2,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder_insert_tile",
+            "name": "text_value"
+          }
+        }
       },
       {
         "name": "placeholder_id: Uuid",
         "ordinal": 3,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "placeholder_insert_tile",
+            "name": "placeholder_id"
+          }
+        }
       },
       {
         "name": "placeholder_name",
         "ordinal": 4,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "name"
+          }
+        }
       },
       {
         "name": "placeholder_visibility: PlaceholderVisibility",
         "ordinal": 5,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "visibility"
+          }
+        }
       },
       {
         "name": "placeholder_value",
         "ordinal": 6,
-        "type_info": "Text"
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "placeholder",
+            "name": "value"
+          }
+        }
       }
     ],
     "parameters": {

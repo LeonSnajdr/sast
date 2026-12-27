@@ -6,7 +6,13 @@
       {
         "name": "task_id: Uuid",
         "ordinal": 0,
-        "type_info": "Blob"
+        "type_info": "Blob",
+        "origin": {
+          "Table": {
+            "table": "task_set_task",
+            "name": "task_id"
+          }
+        }
       }
     ],
     "parameters": {

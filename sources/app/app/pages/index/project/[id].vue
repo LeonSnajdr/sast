@@ -19,7 +19,8 @@ let unlistenTaskSetSessionFinishedEvent: UnlistenFn | undefined;
 let unlistenTaskSetSessionTaskUpdatedEvent: UnlistenFn | undefined;
 
 definePageMeta({
-    redirect(to) {
+    // Nuxt silently drops the method shorthand "redirect(to) {}"
+    redirect: (to) => {
         const id = (to.params as { id: string }).id;
         return { name: "index-project-id-terminal", params: { id } };
     }

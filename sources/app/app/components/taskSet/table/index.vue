@@ -6,7 +6,6 @@
         :items="taskSets"
         :rowProps="getRowProps"
         itemValue="id"
-        hideDefaultFooter
         showExpand
     >
         <template #[`item.actions`]="{ item }">

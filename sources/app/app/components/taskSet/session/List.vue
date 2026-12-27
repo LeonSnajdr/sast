@@ -4,8 +4,8 @@
             <template #prepend>
                 <BaseIconIndeterminate :color :icon :indeterminate class="mr-2" />
             </template>
-            <VListItemTitle class="text-body-2">{{ sessionTask.taskName }}</VListItemTitle>
-            <VListItemSubtitle class="text-caption">
+            <VListItemTitle class="text-body-medium">{{ sessionTask.taskName }}</VListItemTitle>
+            <VListItemSubtitle class="text-body-small">
                 <component :is="$slots.default" />
             </VListItemSubtitle>
             <template #append>
@@ -134,5 +134,17 @@ const selectedSession = computed(() => {
 :deep(.v-list-subheader__text) {
     display: flex;
     width: 100%;
+}
+
+:deep(.v-list-subheader .v-field__input) {
+    color: inherit;
+}
+
+:deep(.v-list-item-title) {
+    line-height: 1.5;
+}
+
+:deep(.v-list-item-subtitle) {
+    line-height: 1rem;
 }
 </style>

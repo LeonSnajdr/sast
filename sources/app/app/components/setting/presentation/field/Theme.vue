@@ -1,6 +1,6 @@
 <template>
     <VRowSingle>
-        <VCard class="border" variant="outlined">
+        <VCard border="thin" variant="outlined">
             <VCardTitle>
                 <VIcon icon="mdi-shape-outline" />
                 {{ $t("setting.presentation.theme.title") }}
@@ -10,7 +10,7 @@
                     <VCol v-for="themeItem in themeItems" :key="themeItem.theme" :cols="themeItem.cols">
                         <VCard
                             @click="selectTheme(themeItem.theme)"
-                            :class="{ selected: themeItem.theme === selectedTheme, border: themeItem.outlined }"
+                            :border="getBorder(themeItem)"
                             :theme="themeItem.theme"
                             :variant="themeItem.outlined ? 'outlined' : 'flat'"
                             density="compact"
@@ -63,17 +63,14 @@ const themeItems = computed(() => [
     }
 ]);
 
+const getBorder = (themeItem: { theme: string; outlined?: boolean }) => {
+    if (themeItem.theme === selectedTheme.value) return "thin info opacity-100";
+
+    return themeItem.outlined ? "thin" : "thin opacity-0";
+};
+
 const selectTheme = (theme: string) => {
     presentation.applyTheme(theme);
     selectedTheme.value = theme;
 };
 </script>
-
-<style lang="scss">
-.v-card {
-    border: 1px solid transparent;
-    &.selected {
-        border-color: rgb(var(--v-theme-info)) !important;
-    }
-}
-</style>

@@ -5,7 +5,6 @@
 </template>
 
 <script setup lang="ts">
-const route = useRoute();
 const presentation = usePresentation();
 
 const settingStore = useSettingStore();
@@ -49,11 +48,7 @@ const checkForUpdate = async () => {
 
 useHotkey(
     "cmd+,",
-    () => {
-        if (route.name === "initialize") return;
-
-        return navigateTo({ name: "index-setting-index-presentation" });
-    },
+    () => navigateTo({ name: "index-setting-index-presentation" }),
     { inputs: true }
 );
 </script>

@@ -1,12 +1,12 @@
 use crate::prelude::*;
 use crate::task_set::session::task_set_session_filters::TaskSetSessionFilter;
 use crate::task_set::session::task_set_session_models::{TaskSetSessionInfoModel, TaskSetSessionModel, TaskSetSessionTaskInfoModel};
-use once_cell::sync::Lazy;
+use std::sync::LazyLock;
 use std::sync::Arc;
 use tokio::sync::RwLock;
 use uuid::Uuid;
 
-static STATE: Lazy<RwLock<Vec<Arc<TaskSetSessionModel>>>> = Lazy::new(|| RwLock::new(Vec::new()));
+static STATE: LazyLock<RwLock<Vec<Arc<TaskSetSessionModel>>>> = LazyLock::new(|| RwLock::new(Vec::new()));
 
 pub async fn create(task_set_session: TaskSetSessionModel) -> Result<Arc<TaskSetSessionModel>> {
 	let session_arc = Arc::new(task_set_session);

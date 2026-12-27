@@ -15,7 +15,7 @@
                         autofocus
                     />
                 </VRowSingle>
-                <TaskFieldName v-model="taskClone.newName" :disabled="loading" autofocus />
+                <TaskFieldName v-model="taskClone.newName" :disabled="loading" />
                 <VRowSingle>
                     <VDataTable
                         :headers="headers"
@@ -44,7 +44,7 @@
                                 <template #item="{ props: autocompleteProps, item: autocompleteItem }">
                                     <VListItem v-bind="autocompleteProps">
                                         <template #prepend>
-                                            <PlaceholderIcon :visibility="autocompleteItem.raw.visibility" />
+                                            <PlaceholderIcon :visibility="autocompleteItem.visibility" />
                                         </template>
                                     </VListItem>
                                 </template>
